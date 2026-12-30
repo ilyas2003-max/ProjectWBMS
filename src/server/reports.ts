@@ -1,0 +1,233 @@
+import { and, asc, desc, eq, gte, inArray, lte, ne, or } from 'drizzle-orm';
+import type { Db } from '../db/client.ts';
+import { attendance, attendanceComments, dailyReports, departments, settings, staff } from '../db/schema.ts';
+import { distanceM, usualPlace, USUAL_DAYS, USUAL_RADIUS_M, type Point } from '../lib/geo.ts';
+import {
+  canSee, canUseComments, canVerify, isTop, seesEveryone, seesLocationFlag, seesTeam, type Viewer,
+} from '../lib/roles.ts';
+import {
+  attendanceFor, isClosed, reportStatus, SLOTS, type AttendanceStatus, type ReportStatus, type Slot, type Times,
+} from '../lib/rules.ts';
+import { addDays, daysBetween, formatMinutes, localTime } from '../lib/time.ts';
+import type { FileRef } from '../lib/work.ts';
+import { clientNames, NO_CLIENTS, resolveClients, type ClientChoice } from './clients.ts';
+import { attach, checkFiles, filesOf } from './files.ts';
+
+export type Fail = { ok: false; error: string };
+export type Settings = Times & { goLive: string };
+
+export async function getSettings(db: Db): Promise<Settings> {
+  const [s] = await db.select().from(settings);
+  if (!s) throw new Error('The database is not set up. Run: npm run db:setup');
+  return s;
+}
+
+export type ReportInput = {
+  slot: Slot; text: string; reason?: string;
+  /** Required for a new report. Left out in an edit: the first location stays. */
+  location?: Point & { accuracyM?: number };
+  /** Left out: the saved clients stay. */
+  clients?: ClientChoice;
+  /** Added to the photos already there. */
+  photoIds?: string[];
+};
+export type SubmitResult = { ok: true } | Fail
+  | { ok: false; needsReason: true; distanceKm: string; usualPlace: string };
+
+export async function submitReport(
+  db: Db, viewer: Viewer, input: ReportInput, now: Date, placeName: (p: Point) => Promise<string>,
+): Promise<SubmitResult> {
+  const { day } = localTime(now);
+  const times = await getSettings(db);
+  const mine = and(eq(dailyReports.staffId, viewer.id), eq(dailyReports.day, day), eq(dailyReports.slot, input.slot));
+  const [existing] = await db.select().from(dailyReports).where(mine);
+
+  if (!existing && isClosed(input.slot, times, now)) {
+    return { ok: false, error: `The morning report closed at ${formatMinutes(times.morningDeadline)}.` };
+  }
+  if (!existing && !input.location) return { ok: false, error: 'Add your location before submitting.' };
+
+  const photoIds = input.photoIds ?? [];
+  const bad = await checkFiles(db, viewer, photoIds, /^image\//);
+  if (bad) return bad;
+
+  let where = null;
+  if (input.location) {
+    const past = await db.select({ lat: dailyReports.lat, lng: dailyReports.lng, place: dailyReports.place })
+      .from(dailyReports).where(and(
+        eq(dailyReports.staffId, viewer.id), gte(dailyReports.day, addDays(day, -USUAL_DAYS)),
+        existing ? ne(dailyReports.id, existing.id) : undefined,
+      )).orderBy(desc(dailyReports.submittedAt));
+    const usual = usualPlace(past);
+    const away = usual ? distanceM(usual, input.location) : 0;
+    const different = usual !== null && away > USUAL_RADIUS_M;
+    const reason = input.reason?.trim() ?? '';
+    if (different && reason.length < 5) {
+      return { ok: false, needsReason: true, distanceKm: (away / 1000).toFixed(1), usualPlace: usual.place };
+    }
+    where = {
+      lat: input.location.lat, lng: input.location.lng, accuracyM: input.location.accuracyM ?? null,
+      place: await placeName(input.location),
+      differentLocation: different, distanceM: usual ? Math.round(away) : null,
+      usualPlace: usual?.place ?? null, locationReason: different ? reason : null,
+    };
+  }
+
+  const clientIds = input.clients || !existing ? await resolveClients(db, input.clients ?? NO_CLIENTS) : existing.clientIds;
+  await db.transaction(async (tx) => {
+    // One submit at a time per person, so two reports sent together are both counted.
+    await tx.select({ id: staff.id }).from(staff).where(eq(staff.id, viewer.id)).for('update');
+    if (where) {
+      await tx.insert(dailyReports)
+        .values({ staffId: viewer.id, day, slot: input.slot, text: input.text, clientIds, submittedAt: now, updatedAt: now, ...where })
+        .onConflictDoUpdate({
+          target: [dailyReports.staffId, dailyReports.day, dailyReports.slot],
+          set: { text: input.text, clientIds, updatedAt: now, ...where },
+        });
+    } else {
+      await tx.update(dailyReports).set({ text: input.text, clientIds, updatedAt: now }).where(mine);
+    }
+    const [saved] = await tx.select({ id: dailyReports.id }).from(dailyReports).where(mine);
+    await attach(tx, viewer, photoIds, 'report', saved.id);
+    const reports = await tx.select({ slot: dailyReports.slot, submittedAt: dailyReports.submittedAt }).from(dailyReports)
+      .where(and(eq(dailyReports.staffId, viewer.id), eq(dailyReports.day, day)));
+    const result = attendanceFor(day, reports, times, now);
+    if (!result) return; // before the attendance time with no morning report: nothing to record yet
+    const [before] = await tx.select().from(attendance)
+      .where(and(eq(attendance.staffId, viewer.id), eq(attendance.day, day)));
+    // A reviewer confirmed the old status, not the new one.
+    const reset = before && before.status !== result.status ? { verifiedBy: null, verifiedAt: null } : {};
+    await tx.insert(attendance).values({ staffId: viewer.id, day, ...result })
+      .onConflictDoUpdate({ target: [attendance.staffId, attendance.day], set: { ...result, ...reset } });
+  });
+  return { ok: true };
+}
+
+export type DayReport = {
+  slot: Slot; status: ReportStatus; text: string; submittedAt: Date | null; place: string;
+  clientIds: string[]; clients: string[]; photos: FileRef[];
+  /** Only CEO, COO and Admin receive this. */
+  flag: { distanceKm: string; usualPlace: string; reason: string } | null;
+};
+export type DayRow = {
+  staff: { id: string; name: string; departmentId: string | null; department: string | null };
+  day: string;
+  reports: DayReport[];
+  attendance: { status: AttendanceStatus; reason: string; verifiedBy: string | null } | null;
+};
+
+/** Whose rows this person may read, as a condition on the staff table. */
+export const staffScope = (viewer: Viewer) => (seesEveryone(viewer.role) ? undefined
+  : or(eq(staff.id, viewer.id), viewer.role === 'manager' && viewer.departmentId
+    ? eq(staff.departmentId, viewer.departmentId) : undefined));
+
+/** The one place that reads reports. What comes back depends on the viewer's role, never on what the screen asks for. */
+export async function loadDays(
+  db: Db, viewer: Viewer, q: { from: string; to: string; staffId?: string; departmentId?: string }, now: Date,
+): Promise<DayRow[]> {
+  const today = localTime(now).day;
+  const to = q.to < today ? q.to : today;
+  const times = await getSettings(db);
+  const people = await db.select({
+    id: staff.id, name: staff.name, role: staff.role, active: staff.active, createdAt: staff.createdAt, departmentId: staff.departmentId, department: departments.name,
+  }).from(staff).leftJoin(departments, eq(departments.id, staff.departmentId)).where(and(
+    staffScope(viewer), q.staffId ? eq(staff.id, q.staffId) : undefined, q.departmentId ? eq(staff.departmentId, q.departmentId) : undefined,
+  )).orderBy(asc(staff.name));
+  if (!people.length || to < q.from) return [];
+
+  const ids = people.map((p) => p.id);
+  const [reports, marks] = await Promise.all([
+    db.select().from(dailyReports)
+      .where(and(inArray(dailyReports.staffId, ids), gte(dailyReports.day, q.from), lte(dailyReports.day, to))),
+    db.select({
+      staffId: attendance.staffId, day: attendance.day, status: attendance.status, reason: attendance.reason, verifiedBy: staff.name,
+    }).from(attendance).leftJoin(staff, eq(staff.id, attendance.verifiedBy))
+      .where(and(inArray(attendance.staffId, ids), gte(attendance.day, q.from), lte(attendance.day, to))),
+  ]);
+  const [photos, names] = await Promise.all([filesOf(db, 'report', reports.map((r) => r.id)), clientNames(db)]);
+  const reportAt = new Map(reports.map((r) => [`${r.staffId} ${r.day} ${r.slot}`, r]));
+  const markAt = new Map(marks.map((m) => [`${m.staffId} ${m.day}`, m]));
+
+  const rows: DayRow[] = [];
+  for (const day of daysBetween(q.from, to)) {
+    for (const p of people) {
+      const sent = SLOTS.map((slot) => reportAt.get(`${p.id} ${day} ${slot}`));
+      const hasAny = sent.some(Boolean);
+      // Nothing counts before go-live or before the person joined.
+      if (!hasAny && (day < times.goLive || day < localTime(p.createdAt).day)) continue;
+      // Former staff, and CEO/COO/Admin who do not send reports, are not listed as absent.
+      // Their own page for today still opens, so they can send one.
+      const ownToday = p.id === viewer.id && q.staffId === viewer.id && day === today;
+      if (!hasAny && (!p.active || isTop(p.role)) && !ownToday) continue;
+      const mark = markAt.get(`${p.id} ${day}`);
+      rows.push({
+        staff: { id: p.id, name: p.name, departmentId: p.departmentId, department: p.department },
+        day,
+        reports: SLOTS.map((slot, i) => {
+          const r = sent[i];
+          return {
+            slot, status: reportStatus(slot, day, r?.submittedAt ?? null, times, now),
+            text: r?.text ?? '', submittedAt: r?.submittedAt ?? null, place: r?.place ?? '',
+            clientIds: r?.clientIds ?? [], clients: names(r?.clientIds ?? []), photos: r ? photos.get(r.id) ?? [] : [],
+            flag: r?.differentLocation && seesLocationFlag(viewer.role)
+              ? { distanceKm: ((r.distanceM ?? 0) / 1000).toFixed(1), usualPlace: r.usualPlace ?? '', reason: r.locationReason ?? '' }
+              : null,
+          };
+        }),
+        attendance: mark ? { status: mark.status, reason: mark.reason, verifiedBy: mark.verifiedBy }
+          : hasAny ? null : withVerifier(attendanceFor(day, [], times, now)),
+      });
+    }
+  }
+  return rows;
+}
+const withVerifier = (a: ReturnType<typeof attendanceFor>) => a && { ...a, verifiedBy: null };
+
+async function person(db: Db, id: string) {
+  const [p] = await db.select({ id: staff.id, departmentId: staff.departmentId }).from(staff).where(eq(staff.id, id));
+  return p ?? null;
+}
+
+/** Confirms the status as it stands. It never changes it. */
+export async function verifyAttendance(db: Db, viewer: Viewer, staffId: string, day: string, now: Date): Promise<{ ok: true } | Fail> {
+  if (!canVerify(viewer, staffId)) return { ok: false, error: 'You cannot verify this attendance.' };
+  const [row] = await loadDays(db, viewer, { from: day, to: day, staffId }, now);
+  if (!row?.attendance) return { ok: false, error: 'There is no attendance to verify yet.' };
+  const { status, reason } = row.attendance;
+  const done = { verifiedBy: viewer.id, verifiedAt: now };
+  const saved = await db.insert(attendance).values({ staffId, day, status, reason, ...done })
+    // Only if the status is still the one the reviewer was shown.
+    .onConflictDoUpdate({ target: [attendance.staffId, attendance.day], set: done, setWhere: eq(attendance.status, status) })
+    .returning({ day: attendance.day });
+  return saved.length ? { ok: true } : { ok: false, error: 'The attendance just changed. Look at it again.' };
+}
+
+export async function addComment(db: Db, viewer: Viewer, staffId: string, day: string, text: string, now: Date): Promise<{ ok: true } | Fail> {
+  if (!canUseComments(viewer, staffId) || !(await person(db, staffId))) return { ok: false, error: 'You cannot comment here.' };
+  await db.insert(attendanceComments).values({ staffId, day, authorId: viewer.id, text, createdAt: now });
+  return { ok: true };
+}
+
+/** null: this viewer may not see the comments. */
+export async function loadComments(db: Db, viewer: Viewer, staffId: string, day: string) {
+  if (!canUseComments(viewer, staffId)) return null;
+  return db.select({ id: attendanceComments.id, text: attendanceComments.text, at: attendanceComments.createdAt, author: staff.name })
+    .from(attendanceComments).innerJoin(staff, eq(staff.id, attendanceComments.authorId))
+    .where(and(eq(attendanceComments.staffId, staffId), eq(attendanceComments.day, day)))
+    .orderBy(asc(attendanceComments.createdAt));
+}
+
+export async function mayOpen(db: Db, viewer: Viewer, staffId: string): Promise<boolean> {
+  const p = await person(db, staffId);
+  return p !== null && seesTeam(viewer.role) && canSee(viewer, p);
+}
+
+export async function saveSettings(db: Db, viewer: Viewer, times: Times): Promise<{ ok: true } | Fail> {
+  if (!isTop(viewer.role)) return { ok: false, error: 'You are not allowed to do this.' };
+  const { attendanceCutoff: a, morningDeadline: m, afternoonDeadline: f, closingDeadline: c, lateGrace: g } = times;
+  if (!(a <= m && m < f && f + g < c && c + g < 1440)) {
+    return { ok: false, error: 'The times must follow each other: morning on time, morning closes, afternoon, closing, all before midnight.' };
+  }
+  await db.update(settings).set(times);
+  return { ok: true };
+}

@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+
+@layer base {
+  body { @apply bg-white text-black antialiased; }
+  button:not(:disabled), select, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+}
+@layer components {
+  /* Buttons and fields share one height, 44 px on phones and 40 px on larger screens, so a row of them lines up. */
+  .btn { @apply inline-flex whitespace-nowrap min-h-11 items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700 disabled:opacity-40 disabled:hover:bg-neutral-900 sm:min-h-10; }
+  .btn-light { @apply inline-flex whitespace-nowrap min-h-11 items-center justify-center gap-1.5 rounded-xl border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-black hover:border-black disabled:opacity-40 sm:min-h-10; }
+  .input { @apply min-h-11 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-base placeholder:text-gray-500 focus:border-black focus:outline-none sm:min-h-10 sm:text-sm; }
+  select.input, .chevron {
+    @apply appearance-none bg-no-repeat pr-9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.75rem center; background-size: 1rem;
+  }
+  /* A select that still shows its "Select ..." line looks like a placeholder. */
+  select.hint:has(option[value='']:checked) { @apply text-gray-500; }
+  select.hint option { @apply text-black; }
+  .chip { @apply inline-flex whitespace-nowrap min-h-8 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-black disabled:opacity-60; }
+  .icon-btn { @apply inline-flex h-10 w-9 shrink-0 items-center justify-center rounded-xl text-black hover:bg-gray-100 disabled:opacity-40; }
+  .card { @apply rounded-xl border border-gray-200 bg-white; }
+  .section-title { @apply text-base font-bold; }
+  /* <details>: the same arrow everywhere instead of the browser's triangle. */
+  .fold > summary { @apply flex list-none items-center gap-3 px-3 py-3 hover:bg-gray-50 [&::-webkit-details-marker]:hidden; }
+  .fold > summary::after {
+    content: ''; @apply size-4 shrink-0 bg-no-repeat opacity-60 transition-transform;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+  .fold[open] > summary::after { @apply rotate-180; }
+  .small-title { @apply mt-5 mb-2 text-xs font-bold tracking-wide text-gray-500 uppercase; }
+  .label { @apply mb-1 block text-sm text-gray-600; }
+}
+
+@page { size: A4 landscape; margin: 12mm; }
