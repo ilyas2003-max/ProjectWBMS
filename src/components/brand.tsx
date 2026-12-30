@@ -1,1 +1,1 @@
-export const Brand = () => <>Xpod <span className="font-light text-gray-400">|</span> DWMS</>;
+export const Brand = () => <>MacDecs<span> <span className="font-light text-gray-400">|</span> DWMS</span></>;

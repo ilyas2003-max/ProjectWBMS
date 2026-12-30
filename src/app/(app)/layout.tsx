@@ -20,7 +20,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-2.5">
           <BackButton />
           <div className="min-w-0 flex-1">
-            <p className="text-xl leading-none font-extrabold tracking-tight whitespace-nowrap"><Brand /></p>
+            {/* Smaller on narrow phones, and only the company name on the narrowest, so it stays clear of the date. */}
+            <p className="text-xl leading-none font-extrabold tracking-tight whitespace-nowrap max-[389px]:text-base max-[389px]:leading-5 max-[359px]:[&>span]:hidden"><Brand /></p>
             <p className="mt-1 truncate text-xs text-gray-500">Daily Work &amp; Expense Reporting</p>
           </div>
           <div className="flex min-w-0 shrink-0 flex-col items-end">
