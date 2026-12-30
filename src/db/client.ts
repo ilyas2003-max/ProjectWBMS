@@ -11,7 +11,10 @@ export async function connect(url = process.env.DATABASE_URL, localPath = LOCAL_
   if (url) {
     const { default: postgres } = await import('postgres');
     const { drizzle } = await import('drizzle-orm/postgres-js');
-    const client = postgres(url, { prepare: false, max: 5 }); // prepare: false is needed by Supabase's pooler
+    // Over the internet always encrypted, unless the address says otherwise.
+    const plain = /[?&]sslmode=/.test(url) || /@(localhost|127\.0\.0\.1|[^/]*\.hyperdrive\.local)[:/]/.test(url);
+    // prepare: false is needed by Supabase's pooler
+    const client = postgres(url, { prepare: false, max: 5, ...(plain ? {} : { ssl: 'require' as const }) });
     return {
       db: drizzle(client, { schema }) as unknown as Db,
       migrate: async () => {

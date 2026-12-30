@@ -1,4 +1,5 @@
 import 'server-only';
+import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import type { PgliteDatabase } from 'drizzle-orm/pglite';
 import journal from '../../drizzle/meta/_journal.json';
@@ -18,7 +19,21 @@ function updateTables(db: Db): Promise<void> {
   return store.dwmsTables!.done;
 }
 
+/** On Cloudflare a connection may only be used by the request that opened it, so each request gets its own. */
+const perRequest = new WeakMap<object, Promise<Db>>();
+function cloudflareDb(): Promise<Db> | null {
+  let found: { env: object; ctx: object };
+  try { found = getCloudflareContext(); } catch { return null; } // not on Cloudflare
+  const url = (found.env as { HYPERDRIVE?: { connectionString: string } }).HYPERDRIVE?.connectionString;
+  if (!url) return null;
+  const db = perRequest.get(found.ctx) ?? connect(url).then((c) => c.db);
+  perRequest.set(found.ctx, db);
+  return db;
+}
+
 export async function getDb(): Promise<Db> {
+  const online = cloudflareDb();
+  if (online) return online;
   if (!process.env.DATABASE_URL && process.env.NODE_ENV === 'production') {
     throw new Error('DATABASE_URL is not set.');
   }

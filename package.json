@@ -11,10 +11,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:setup": "node scripts/setup.ts"
+    "db:setup": "node scripts/setup.ts",
+    "db:setup:online": "node --env-file=.env.online scripts/setup.ts",
+    "deploy": "node scripts/deploy.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
+    "@opennextjs/cloudflare": "^1.21.2",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.96.0",
     "next": "^16.5.3",
@@ -33,6 +36,7 @@
     "drizzle-kit": "^0.31.11",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   }
 }

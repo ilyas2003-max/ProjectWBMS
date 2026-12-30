@@ -14,9 +14,14 @@ For real use run `npm run db:setup` without `--demo`: it asks for the Admin's na
 the CEO included, and sets departments and report times on the Staff page. Without `DATABASE_URL` the data is kept in `.data/pg` on this computer. Stop `npm run dev` before
 running `db:setup`, because only one program can open that database. New tables are added to it by themselves when the app starts.
 
-## Online
+## Online (Cloudflare Workers)
 
-Set `DATABASE_URL` (see `.env.example`) and run `npm run db:setup` once, and again after each update that adds a file in `drizzle/`.
+The app runs on Cloudflare (`wrangler.jsonc`, `open-next.config.ts`) and its data is in an online PostgreSQL database, reached
+through Cloudflare Hyperdrive. Query caching must stay off there, or people would see old data.
+
+1. Put the database address in `.env.online` as `DATABASE_URL=...`. Git and the app on this computer both ignore that file.
+2. `npm run db:setup:online` makes the tables and the first Admin. Run it again after each update that adds a file in `drizzle/`.
+3. `npm run deploy` puts the current version online.
 
 ## Where things are
 
