@@ -5,24 +5,25 @@ import { redirect } from 'next/navigation';
 import { cache } from 'react';
 import { getDb } from '../db/index.ts';
 import { staff } from '../db/schema.ts';
-import type { Viewer } from '../lib/roles.ts';
+import { ROLES, type Viewer } from '../lib/roles.ts';
 import { SESSION_DAYS, viewerFor } from './login.ts';
 
 const COOKIE = 'dwms_session';
 
 /**
  * TEMPORARY: no login page, anyone can act as anyone. Only with DWMS_SKIP_LOGIN=1, and never online:
- * it is ignored in a production build and whenever a real database (DATABASE_URL) is used.
+ * it is ignored in a production build, so also on Cloudflare.
  */
 export const loginOff = () =>
-  process.env.DWMS_SKIP_LOGIN === '1' && process.env.NODE_ENV === 'development' && !process.env.DATABASE_URL;
+  process.env.DWMS_SKIP_LOGIN === '1' && process.env.NODE_ENV === 'development';
 const VIEW_AS = 'dwms_view_as';
 
 /** Everyone you can view the app as while login is off. The CEO comes first (roles sort in that order). */
 export async function viewAsList(): Promise<Viewer[]> {
   if (!loginOff()) return [];
-  return (await getDb()).select({ id: staff.id, name: staff.name, role: staff.role, departmentId: staff.departmentId })
-    .from(staff).where(eq(staff.active, true)).orderBy(asc(staff.role), asc(staff.name));
+  const list = await (await getDb()).select({ id: staff.id, name: staff.name, role: staff.role, departmentId: staff.departmentId })
+    .from(staff).where(eq(staff.active, true)).orderBy(asc(staff.name));
+  return list.sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
 }
 export async function setViewAs(id: string) {
   if (loginOff()) (await cookies()).set(VIEW_AS, id, { httpOnly: true, sameSite: 'lax', path: '/' });

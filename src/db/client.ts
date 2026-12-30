@@ -1,39 +1,18 @@
-import { mkdirSync } from 'node:fs';
-import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import * as schema from './schema.ts';
+import { sql, type Column, type SQL } from 'drizzle-orm';
+import type { BatchItem } from 'drizzle-orm/batch';
+import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import type * as schema from './schema.ts';
 
-export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
+/** Where the content of uploaded files is kept: Cloudflare KV online, a folder on this computer. */
+export type FileStore = {
+  put(id: string, data: Uint8Array): Promise<void>;
+  get(id: string): Promise<Uint8Array | null>;
+  remove(id: string): Promise<void>;
+};
+export type Db = DrizzleD1Database<typeof schema> & { files: FileStore };
 
-export const LOCAL_DATA = '.data/pg';
+/** All of these are saved, or none. */
+export const together = (db: Db, queries: BatchItem<'sqlite'>[]) => db.batch(queries as [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]);
 
-/** DATABASE_URL set: that PostgreSQL. Otherwise: PostgreSQL inside this app, for one computer only. */
-export async function connect(url = process.env.DATABASE_URL, localPath = LOCAL_DATA) {
-  if (url) {
-    const { default: postgres } = await import('postgres');
-    const { drizzle } = await import('drizzle-orm/postgres-js');
-    // Over the internet always encrypted, unless the address says otherwise.
-    const plain = /[?&]sslmode=/.test(url) || /@(localhost|127\.0\.0\.1|[^/]*\.hyperdrive\.local)[:/]/.test(url);
-    // prepare: false is needed by Supabase's pooler
-    const client = postgres(url, { prepare: false, max: 5, ...(plain ? {} : { ssl: 'require' as const }) });
-    return {
-      db: drizzle(client, { schema }) as unknown as Db,
-      migrate: async () => {
-        const { migrate } = await import('drizzle-orm/postgres-js/migrator');
-        await migrate(drizzle(client), { migrationsFolder: 'drizzle' });
-      },
-      close: () => client.end(),
-    };
-  }
-  const { PGlite } = await import('@electric-sql/pglite');
-  const { drizzle } = await import('drizzle-orm/pglite');
-  if (localPath !== 'memory://') mkdirSync(localPath, { recursive: true });
-  const client = await PGlite.create(localPath);
-  return {
-    db: drizzle(client, { schema }) as unknown as Db,
-    migrate: async () => {
-      const { migrate } = await import('drizzle-orm/pglite/migrator');
-      await migrate(drizzle(client), { migrationsFolder: 'drizzle' });
-    },
-    close: () => client.close(),
-  };
-}
+/** Like inArray, but for lists of any length: Cloudflare D1 takes at most 100 values in a query, and this is one. */
+export const oneOf = (column: Column, ids: string[]): SQL => sql`${column} in (select value from json_each(${JSON.stringify(ids)}))`;

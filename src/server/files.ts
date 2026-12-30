@@ -1,5 +1,5 @@
-import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm';
-import type { Db } from '../db/client.ts';
+import { and, asc, eq, isNull, lt, type SQL } from 'drizzle-orm';
+import { oneOf, type Db } from '../db/client.ts';
 import { dailyReports, expenses, files, staff, taskNotes } from '../db/schema.ts';
 import { canSee, type Viewer } from '../lib/roles.ts';
 import { MAX_FILE_MB, type FileRef } from '../lib/work.ts';
@@ -17,16 +17,21 @@ export async function saveFile(
   if (!f.data.length) return { ok: false, error: 'This file is empty.' };
   if (f.data.length > MAX_FILE_MB * 1024 * 1024) return { ok: false, error: `The file is larger than ${MAX_FILE_MB} MB.` };
   // Files chosen in a form that was never sent.
-  await db.delete(files).where(and(
+  await dropContent(db, await db.delete(files).where(and(
     eq(files.ownerId, viewer.id), isNull(files.kind), lt(files.createdAt, new Date(now.getTime() - 86_400_000)),
-  ));
+  )).returning({ id: files.id }));
   const mime = f.mime.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
-  const [file] = await db.insert(files).values({ ownerId: viewer.id, name: f.name.slice(0, 200) || 'file', mime, data: f.data, createdAt: now })
+  const id = crypto.randomUUID();
+  await db.files.put(id, f.data);
+  const [file] = await db.insert(files).values({ id, ownerId: viewer.id, name: f.name.slice(0, 200) || 'file', mime, createdAt: now })
     .returning({ id: files.id, name: files.name, mime: files.mime });
   return { ok: true, file };
 }
 
-const free = (viewer: Viewer, ids: string[]) => and(inArray(files.id, ids), eq(files.ownerId, viewer.id), isNull(files.kind));
+/** The rows are already gone; this removes what they stood for. */
+export const dropContent = (db: Db, gone: { id: string }[]) => Promise.all(gone.map((f) => db.files.remove(f.id)));
+
+const free = (viewer: Viewer, ids: string[]) => and(oneOf(files.id, ids), eq(files.ownerId, viewer.id), isNull(files.kind));
 
 /** Only your own files that are not attached to anything yet. Returns a problem, or null. */
 export async function checkFiles(db: Db, viewer: Viewer, ids: string[], only?: RegExp): Promise<Fail | null> {
@@ -36,16 +41,16 @@ export async function checkFiles(db: Db, viewer: Viewer, ids: string[], only?: R
   if (only && found.some((f) => !only.test(f.mime))) return { ok: false, error: 'This type of file cannot be used here.' };
   return null;
 }
-export async function attach(db: Db, viewer: Viewer, ids: string[], kind: Kind, refId: string) {
-  if (ids.length) await db.update(files).set({ kind, refId }).where(free(viewer, ids));
-}
+/** The step that attaches them, to be saved together with what they belong to. */
+export const attach = (db: Db, viewer: Viewer, ids: string[], kind: Kind, refId: string | SQL) =>
+  (ids.length ? [db.update(files).set({ kind, refId }).where(free(viewer, ids))] : []);
 
 /** Names only, grouped by what they belong to. The caller has already checked who may see those. */
 export async function filesOf(db: Db, kind: Kind, refIds: string[]): Promise<Map<string, FileRef[]>> {
   const out = new Map<string, FileRef[]>();
   if (!refIds.length) return out;
   const rows = await db.select({ id: files.id, name: files.name, mime: files.mime, refId: files.refId }).from(files)
-    .where(and(eq(files.kind, kind), inArray(files.refId, refIds))).orderBy(asc(files.createdAt));
+    .where(and(eq(files.kind, kind), oneOf(files.refId, refIds))).orderBy(asc(files.createdAt));
   for (const { refId, ...f } of rows) out.set(refId!, [...(out.get(refId!) ?? []), f]);
   return out;
 }
@@ -66,5 +71,7 @@ async function maySee(db: Db, viewer: Viewer, f: { ownerId: string; kind: Kind |
 
 export async function readFile(db: Db, viewer: Viewer, id: string) {
   const [f] = await db.select().from(files).where(eq(files.id, id));
-  return f && await maySee(db, viewer, f) ? f : null;
+  if (!f || !(await maySee(db, viewer, f))) return null;
+  const data = await db.files.get(f.id);
+  return data && { ...f, data };
 }

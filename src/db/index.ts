@@ -1,47 +1,44 @@
 import 'server-only';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { migrate } from 'drizzle-orm/pglite/migrator';
-import type { PgliteDatabase } from 'drizzle-orm/pglite';
+import { drizzle } from 'drizzle-orm/d1';
 import journal from '../../drizzle/meta/_journal.json';
-import { connect, type Db } from './client.ts';
+import type { Db } from './client.ts';
+import * as schema from './schema.ts';
+
+/** The part of Cloudflare's D1 and KV used here. The names are set in wrangler.jsonc. */
+type Online = {
+  DB: Parameters<typeof drizzle>[0];
+  FILES: { put(k: string, v: Uint8Array): Promise<void>; get(k: string, type: 'arrayBuffer'): Promise<ArrayBuffer | null>; delete(k: string): Promise<void> };
+};
+function onCloudflare(): Db | null {
+  let env: Online;
+  try { env = getCloudflareContext().env as unknown as Online; } catch { return null; } // on this computer
+  return Object.assign(drizzle(env.DB, { schema }), {
+    files: {
+      put: (id: string, data: Uint8Array) => env.FILES.put(id, data),
+      get: async (id: string) => { const d = await env.FILES.get(id, 'arrayBuffer'); return d && new Uint8Array(d); },
+      remove: (id: string) => env.FILES.delete(id),
+    },
+  }) as unknown as Db;
+}
 
 // Kept on globalThis so a code change in development does not open the database twice.
-const store = globalThis as unknown as { dwmsDb?: Promise<Db>; dwmsTables?: { version: number; done: Promise<void> } };
+const store = globalThis as unknown as { dwmsLocal?: { version: number; db: Promise<Db> } };
 
-/** On this computer new tables are added by themselves. Online that is done by "npm run db:setup". */
-function updateTables(db: Db): Promise<void> {
+/** On this computer new tables are added by themselves. Online that is done by "npm run deploy". */
+async function onThisComputer(): Promise<Db> {
   const version = journal.entries.length;
-  if (store.dwmsTables?.version !== version) {
-    const done = migrate(db as unknown as PgliteDatabase, { migrationsFolder: 'drizzle' });
-    store.dwmsTables = { version, done };
-    done.catch(() => { store.dwmsTables = undefined; });
+  if (store.dwmsLocal?.version !== version) {
+    const db = (async () => {
+      const { openLocal } = await import('./local.ts');
+      const local = openLocal();
+      await local.migrate();
+      return local.db;
+    })();
+    store.dwmsLocal = { version, db };
+    db.catch(() => { store.dwmsLocal = undefined; });
   }
-  return store.dwmsTables!.done;
+  return store.dwmsLocal!.db;
 }
 
-/** On Cloudflare a connection may only be used by the request that opened it, so each request gets its own. */
-const perRequest = new WeakMap<object, Promise<Db>>();
-function cloudflareDb(): Promise<Db> | null {
-  let found: { env: object; ctx: object };
-  try { found = getCloudflareContext(); } catch { return null; } // not on Cloudflare
-  const url = (found.env as { HYPERDRIVE?: { connectionString: string } }).HYPERDRIVE?.connectionString;
-  if (!url) return null;
-  const db = perRequest.get(found.ctx) ?? connect(url).then((c) => c.db);
-  perRequest.set(found.ctx, db);
-  return db;
-}
-
-export async function getDb(): Promise<Db> {
-  const online = cloudflareDb();
-  if (online) return online;
-  if (!process.env.DATABASE_URL && process.env.NODE_ENV === 'production') {
-    throw new Error('DATABASE_URL is not set.');
-  }
-  store.dwmsDb ??= connect().then((c) => c.db).catch((e) => {
-    store.dwmsDb = undefined;
-    throw e;
-  });
-  const db = await store.dwmsDb;
-  if (!process.env.DATABASE_URL) await updateTables(db);
-  return db;
-}
+export const getDb = async (): Promise<Db> => onCloudflare() ?? onThisComputer();

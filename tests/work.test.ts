@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { connect, type Db } from '../src/db/client.ts';
+import type { Db } from '../src/db/client.ts';
+import { openLocal } from '../src/db/local.ts';
+import * as tables from '../src/db/schema.ts';
 import { departments, settings, staff } from '../src/db/schema.ts';
 import type { Role, Viewer } from '../src/lib/roles.ts';
 import { formatMoney, parseAmount } from '../src/lib/work.ts';
@@ -18,15 +20,19 @@ const DAY = '2026-12-30';
 const ist = (hm: string, day = DAY) => new Date(`${day}T${hm}+05:30`);
 const NOW = ist('11:00');
 const Q = { from: DAY, to: DAY };
-let conn: Awaited<ReturnType<typeof connect>>;
+let conn: ReturnType<typeof openLocal>;
 let db: Db;
 const who: Record<string, Viewer> = {};
 let sales: string;
 
-beforeAll(async () => { conn = await connect('', 'memory://'); db = conn.db; await conn.migrate(); });
+const clear = async () => {
+  const { loginEvents, sessions, attendanceComments, attendance, dailyReports, files, taskNotes, tasks, expenses, advances, clients, staff, departments, settings } = tables;
+  for (const t of [loginEvents, sessions, attendanceComments, attendance, dailyReports, files, taskNotes, tasks, expenses, advances, clients, staff, departments, settings]) await db.delete(t);
+};
+beforeAll(async () => { conn = openLocal(null); db = conn.db; await conn.migrate(); });
 afterAll(() => conn.close());
 beforeEach(async () => {
-  await db.execute('truncate staff, departments, settings, clients cascade');
+  await clear();
   await db.insert(settings).values({ goLive: '2026-12-01' });
   const [a, b] = await db.insert(departments).values([{ name: 'Sales' }, { name: 'Factory' }]).returning();
   sales = a.id;

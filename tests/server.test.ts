@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { connect, type Db } from '../src/db/client.ts';
+import type { Db } from '../src/db/client.ts';
+import { openLocal } from '../src/db/local.ts';
+import * as tables from '../src/db/schema.ts';
 import { attendance, dailyReports, departments, sessions, settings, staff } from '../src/db/schema.ts';
 import { hashPin } from '../src/lib/pin.ts';
 import type { Role, Viewer } from '../src/lib/roles.ts';
@@ -17,13 +19,17 @@ const OFFICE = { lat: 10.976, lng: 76.2254 };
 const CALICUT = { lat: 11.2588, lng: 75.7804 };
 const place = async (p: { lat: number }) => (p.lat === OFFICE.lat ? 'Office' : 'Calicut');
 
-let conn: Awaited<ReturnType<typeof connect>>;
+let conn: ReturnType<typeof openLocal>;
 let db: Db;
 let pinHash: string;
 const people: Record<string, Viewer> = {};
 
+const clear = async () => {
+  const { loginEvents, sessions, attendanceComments, attendance, dailyReports, files, taskNotes, tasks, expenses, advances, clients, staff, departments, settings } = tables;
+  for (const t of [loginEvents, sessions, attendanceComments, attendance, dailyReports, files, taskNotes, tasks, expenses, advances, clients, staff, departments, settings]) await db.delete(t);
+};
 beforeAll(async () => {
-  conn = await connect('', 'memory://');
+  conn = openLocal(null);
   db = conn.db;
   await conn.migrate();
   pinHash = await hashPin('1234');
@@ -31,8 +37,7 @@ beforeAll(async () => {
 afterAll(() => conn.close());
 
 beforeEach(async () => {
-  for (const t of [attendance, dailyReports, sessions]) await db.delete(t);
-  await db.execute('truncate attendance_comments, staff, departments, settings cascade');
+  await clear();
   await db.insert(settings).values({ goLive: '2026-12-01' });
   const [sales, ops] = await db.insert(departments).values([{ name: 'Sales' }, { name: 'Operations' }]).returning();
   const add = async (key: string, role: Role, departmentId: string | null, n: number) => {

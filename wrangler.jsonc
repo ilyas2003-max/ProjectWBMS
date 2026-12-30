@@ -6,5 +6,7 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "dwms" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "dwms", "database_id": "98aa3d1f-156f-4bec-9ad7-1e12ee297ca6", "migrations_dir": "drizzle" }],
+  "kv_namespaces": [{ "binding": "FILES", "id": "679858ab81414032bbb574bfd02262be" }],
   "observability": { "enabled": true }
 }

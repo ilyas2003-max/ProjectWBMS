@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
-import type { Db } from '../db/client.ts';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { oneOf, together, type Db } from '../db/client.ts';
 import { departments, staff, taskNotes, tasks } from '../db/schema.ts';
 import { canRecordVoice, isTop, seesEveryone, type Role, type Viewer } from '../lib/roles.ts';
 import { addDays, fromLocalInput, localTime } from '../lib/time.ts';
@@ -59,16 +59,15 @@ export async function createTask(db: Db, viewer: Viewer, input: TaskInput, now: 
   const bad = await checkFiles(db, viewer, fileIds) ?? await checkFiles(db, viewer, voiceIds, /^audio\//);
   if (bad) return bad;
   const clientIds = await resolveClients(db, input.clients ?? NO_CLIENTS);
-  const id = await db.transaction(async (tx) => {
-    const [t] = await tx.insert(tasks).values({
-      title: input.title, details: input.details ?? '', priority: input.priority, day, dueDay: input.dueDay, remindAt: input.remindAt,
+  const id = crypto.randomUUID();
+  await together(db, [
+    db.insert(tasks).values({
+      id, title: input.title, details: input.details ?? '', priority: input.priority, day, dueDay: input.dueDay, remindAt: input.remindAt,
       assigneeId: target.kind === 'person' ? target.id : null, departmentId: target.kind === 'department' ? target.id : null,
       everyone: target.kind === 'everyone', clientIds, createdBy: viewer.id, createdAt: now,
-    }).returning({ id: tasks.id });
-    await attach(tx, viewer, fileIds, 'task', t.id);
-    await attach(tx, viewer, voiceIds, 'voice', t.id);
-    return t.id;
-  });
+    }),
+    ...attach(db, viewer, fileIds, 'task', id), ...attach(db, viewer, voiceIds, 'voice', id),
+  ]);
   return { ok: true, id };
 }
 
@@ -94,11 +93,11 @@ export async function addNote(
   const fileIds = input.fileIds ?? [];
   const bad = await checkFiles(db, viewer, fileIds);
   if (bad) return bad;
-  await db.transaction(async (tx) => {
-    const [n] = await tx.insert(taskNotes)
-      .values({ taskId: id, authorId: viewer.id, text: input.text, visibleTo: input.visibleTo, createdAt: now }).returning({ id: taskNotes.id });
-    await attach(tx, viewer, fileIds, 'note', n.id);
-  });
+  const noteId = crypto.randomUUID();
+  await together(db, [
+    db.insert(taskNotes).values({ id: noteId, taskId: id, authorId: viewer.id, text: input.text, visibleTo: input.visibleTo, createdAt: now }),
+    ...attach(db, viewer, fileIds, 'note', noteId),
+  ]);
   return { ok: true };
 }
 
@@ -114,7 +113,7 @@ async function view(db: Db, viewer: Viewer, where: SQL | undefined): Promise<Tas
   const [names, taskFiles, voice, noteRows] = await Promise.all([
     clientNames(db), filesOf(db, 'task', ids), filesOf(db, 'voice', ids),
     db.select({ n: taskNotes, author: staff.name }).from(taskNotes).innerJoin(staff, eq(staff.id, taskNotes.authorId))
-      .where(inArray(taskNotes.taskId, ids)).orderBy(asc(taskNotes.createdAt)),
+      .where(oneOf(taskNotes.taskId, ids)).orderBy(asc(taskNotes.createdAt)),
   ]);
   const notes = noteRows.filter((r) => noteIsVisible(viewer, r.n));
   const noteFiles = await filesOf(db, 'note', notes.map((r) => r.n.id));

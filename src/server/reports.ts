@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, gte, inArray, lte, ne, or } from 'drizzle-orm';
-import type { Db } from '../db/client.ts';
+import { and, asc, desc, eq, gte, lte, ne, or, sql } from 'drizzle-orm';
+import { oneOf, together, type Db } from '../db/client.ts';
 import { attendance, attendanceComments, dailyReports, departments, settings, staff } from '../db/schema.ts';
 import { distanceM, usualPlace, USUAL_DAYS, USUAL_RADIUS_M, type Point } from '../lib/geo.ts';
 import {
@@ -74,33 +74,32 @@ export async function submitReport(
   }
 
   const clientIds = input.clients || !existing ? await resolveClients(db, input.clients ?? NO_CLIENTS) : existing.clientIds;
-  await db.transaction(async (tx) => {
-    // One submit at a time per person, so two reports sent together are both counted.
-    await tx.select({ id: staff.id }).from(staff).where(eq(staff.id, viewer.id)).for('update');
-    if (where) {
-      await tx.insert(dailyReports)
-        .values({ staffId: viewer.id, day, slot: input.slot, text: input.text, clientIds, submittedAt: now, updatedAt: now, ...where })
-        .onConflictDoUpdate({
-          target: [dailyReports.staffId, dailyReports.day, dailyReports.slot],
-          set: { text: input.text, clientIds, updatedAt: now, ...where },
-        });
-    } else {
-      await tx.update(dailyReports).set({ text: input.text, clientIds, updatedAt: now }).where(mine);
-    }
-    const [saved] = await tx.select({ id: dailyReports.id }).from(dailyReports).where(mine);
-    await attach(tx, viewer, photoIds, 'report', saved.id);
-    const reports = await tx.select({ slot: dailyReports.slot, submittedAt: dailyReports.submittedAt }).from(dailyReports)
-      .where(and(eq(dailyReports.staffId, viewer.id), eq(dailyReports.day, day)));
+  const changes = { text: input.text, clientIds, updatedAt: now };
+  await together(db, [
+    where ? db.insert(dailyReports).values({ staffId: viewer.id, day, slot: input.slot, submittedAt: now, ...changes, ...where })
+      .onConflictDoUpdate({ target: [dailyReports.staffId, dailyReports.day, dailyReports.slot], set: { ...changes, ...where } })
+      : db.update(dailyReports).set(changes).where(mine),
+    ...attach(db, viewer, photoIds, 'report', sql`(select ${dailyReports.id} from ${dailyReports} where ${mine})`),
+  ]);
+  await recordAttendance(db, viewer.id, day, times, now);
+  return { ok: true };
+}
+
+/** Works it out from the reports of the day, again if another report arrived meanwhile, so two sent together are both counted. */
+async function recordAttendance(db: Db, staffId: string, day: string, times: Settings, now: Date) {
+  const sent = () => db.select({ slot: dailyReports.slot, submittedAt: dailyReports.submittedAt }).from(dailyReports)
+    .where(and(eq(dailyReports.staffId, staffId), eq(dailyReports.day, day)));
+  for (let reports = await sent(), counted = -1; reports.length !== counted; reports = await sent()) {
+    counted = reports.length;
     const result = attendanceFor(day, reports, times, now);
     if (!result) return; // before the attendance time with no morning report: nothing to record yet
-    const [before] = await tx.select().from(attendance)
-      .where(and(eq(attendance.staffId, viewer.id), eq(attendance.day, day)));
-    // A reviewer confirmed the old status, not the new one.
-    const reset = before && before.status !== result.status ? { verifiedBy: null, verifiedAt: null } : {};
-    await tx.insert(attendance).values({ staffId: viewer.id, day, ...result })
-      .onConflictDoUpdate({ target: [attendance.staffId, attendance.day], set: { ...result, ...reset } });
-  });
-  return { ok: true };
+    // A reviewer confirmed the old status, not a new one.
+    const keep = (column: typeof attendance.verifiedBy | typeof attendance.verifiedAt) =>
+      sql`case when ${attendance.status} = excluded.status then ${column} end`;
+    await db.insert(attendance).values({ staffId, day, ...result }).onConflictDoUpdate({
+      target: [attendance.staffId, attendance.day], set: { ...result, verifiedBy: keep(attendance.verifiedBy), verifiedAt: keep(attendance.verifiedAt) },
+    });
+  }
 }
 
 export type DayReport = {
@@ -138,11 +137,11 @@ export async function loadDays(
   const ids = people.map((p) => p.id);
   const [reports, marks] = await Promise.all([
     db.select().from(dailyReports)
-      .where(and(inArray(dailyReports.staffId, ids), gte(dailyReports.day, q.from), lte(dailyReports.day, to))),
+      .where(and(oneOf(dailyReports.staffId, ids), gte(dailyReports.day, q.from), lte(dailyReports.day, to))),
     db.select({
       staffId: attendance.staffId, day: attendance.day, status: attendance.status, reason: attendance.reason, verifiedBy: staff.name,
     }).from(attendance).leftJoin(staff, eq(staff.id, attendance.verifiedBy))
-      .where(and(inArray(attendance.staffId, ids), gte(attendance.day, q.from), lte(attendance.day, to))),
+      .where(and(oneOf(attendance.staffId, ids), gte(attendance.day, q.from), lte(attendance.day, to))),
   ]);
   const [photos, names] = await Promise.all([filesOf(db, 'report', reports.map((r) => r.id)), clientNames(db)]);
   const reportAt = new Map(reports.map((r) => [`${r.staffId} ${r.day} ${r.slot}`, r]));

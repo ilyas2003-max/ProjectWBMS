@@ -1,5 +1,5 @@
 import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
-import type { Db } from '../db/client.ts';
+import { together, type Db } from '../db/client.ts';
 import { departments, sessions, staff } from '../db/schema.ts';
 import { checkPin, hashPin } from '../lib/pin.ts';
 import { managesStaff, ROLES, type Role, type Viewer } from '../lib/roles.ts';
@@ -9,8 +9,8 @@ export type PersonInput = { name: string; phone: string; role: Role; departmentI
 const NO: Fail = { ok: false, error: 'You are not allowed to do this.' };
 
 const isDuplicate = (e: unknown): boolean => {
-  const x = e as { code?: string; cause?: unknown };
-  return x?.code === '23505' || (x?.cause !== undefined && isDuplicate(x.cause));
+  const x = e as { message?: string; cause?: unknown };
+  return Boolean(x?.message?.includes('UNIQUE constraint failed')) || (x?.cause !== undefined && isDuplicate(x.cause));
 };
 
 export async function savePerson(db: Db, viewer: Viewer, id: string | null, input: PersonInput): Promise<{ ok: true } | Fail> {
@@ -29,10 +29,11 @@ export async function savePerson(db: Db, viewer: Viewer, id: string | null, inpu
       return { ok: false, error: 'You cannot switch off your own account or change your own role.' };
     }
     const newPin = pin ? { pinHash: await hashPin(pin), failedAttempts: 0, lockedUntil: null } : {};
-    await db.transaction(async (tx) => {
-      await tx.update(staff).set({ ...fields, ...newPin }).where(eq(staff.id, id));
-      if ((pin && id !== viewer.id) || !input.active) await tx.delete(sessions).where(eq(sessions.staffId, id));
-    });
+    const signOut = (pin && id !== viewer.id) || !input.active;
+    await together(db, [
+      db.update(staff).set({ ...fields, ...newPin }).where(eq(staff.id, id)),
+      ...(signOut ? [db.delete(sessions).where(eq(sessions.staffId, id))] : []),
+    ]);
     return { ok: true };
   } catch (e) {
     if (isDuplicate(e)) return { ok: false, error: 'Someone already uses this phone number.' };
@@ -43,7 +44,7 @@ export async function savePerson(db: Db, viewer: Viewer, id: string | null, inpu
 export async function addDepartment(db: Db, viewer: Viewer, name: string): Promise<{ ok: true } | Fail> {
   if (!managesStaff(viewer.role)) return NO;
   const [same] = await db.select({ id: departments.id }).from(departments)
-    .where(eq(sql`lower(${departments.name})`, name.toLowerCase()));
+    .where(eq(sql`lower(${departments.name})`, sql`lower(${name})`));
   if (same) return { ok: false, error: 'This department already exists.' };
   await db.insert(departments).values({ name });
   return { ok: true };

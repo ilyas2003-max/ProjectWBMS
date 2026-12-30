@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, gte, inArray, lte, or } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
-import type { Db } from '../db/client.ts';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { together, type Db } from '../db/client.ts';
 import { advances, clients, expenses, files, staff } from '../db/schema.ts';
 import { canDecideAdvance, seesAdvances, type Viewer } from '../lib/roles.ts';
 import { localTime } from '../lib/time.ts';
 import type { ADVANCE_KINDS, CATEGORIES, EXPENSE_TYPES, FileRef } from '../lib/work.ts';
 import { resolveClients, type ClientChoice } from './clients.ts';
-import { attach, checkFiles, filesOf } from './files.ts';
+import { attach, checkFiles, dropContent, filesOf } from './files.ts';
 import { staffScope, type Fail } from './reports.ts';
 
 export type Range = { from: string; to: string; staffId?: string; departmentId?: string };
@@ -27,28 +27,32 @@ export async function saveExpense(db: Db, viewer: Viewer, id: string | null, inp
   const isClient = input.category === 'client';
   if (isClient && !choice.ids.length && !choice.newName.trim()) return { ok: false, error: 'Choose the client this expense is for.' };
   const [clientId = null] = isClient ? await resolveClients(db, choice) : [];
-  return db.transaction(async (tx): Promise<{ ok: true } | Fail> => {
-    const values = { ...fields, clientId };
-    const [saved] = id
-      ? await tx.update(expenses).set(values).where(own(viewer, id, day)).returning({ id: expenses.id })
-      : await tx.insert(expenses).values({ ...values, staffId: viewer.id, day, createdAt: now }).returning({ id: expenses.id });
-    if (!saved) return LOCKED;
-    if (billId) {
-      await tx.delete(files).where(and(eq(files.kind, 'expense'), eq(files.refId, saved.id)));
-      await attach(tx, viewer, bills, 'expense', saved.id);
-    }
-    return { ok: true };
-  });
+  const values = { ...fields, clientId };
+  if (id && !(await isOwn(db, viewer, id, day))) return LOCKED;
+  const saved = id ?? crypto.randomUUID();
+  const oldBills = id && billId ? await db.select({ id: files.id }).from(files).where(billOf(id)) : [];
+  await together(db, [
+    id ? db.update(expenses).set(values).where(own(viewer, id, day))
+      : db.insert(expenses).values({ ...values, id: saved, staffId: viewer.id, day, createdAt: now }),
+    ...(oldBills.length ? [db.delete(files).where(billOf(saved))] : []),
+    ...attach(db, viewer, bills, 'expense', saved),
+  ]);
+  await dropContent(db, oldBills);
+  return { ok: true };
 }
+const billOf = (expenseId: string) => and(eq(files.kind, 'expense'), eq(files.refId, expenseId));
 const own = (v: Viewer, id: string, day: string) => and(eq(expenses.id, id), eq(expenses.staffId, v.id), eq(expenses.day, day));
 
+const isOwn = async (db: Db, v: Viewer, id: string, day: string) =>
+  (await db.select({ id: expenses.id }).from(expenses).where(own(v, id, day))).length > 0;
+
 export async function deleteExpense(db: Db, viewer: Viewer, id: string, now: Date): Promise<{ ok: true } | Fail> {
-  return db.transaction(async (tx): Promise<{ ok: true } | Fail> => {
-    const gone = await tx.delete(expenses).where(own(viewer, id, localTime(now).day)).returning({ id: expenses.id });
-    if (!gone.length) return LOCKED;
-    await tx.delete(files).where(and(eq(files.kind, 'expense'), eq(files.refId, id)));
-    return { ok: true };
-  });
+  const { day } = localTime(now);
+  if (!(await isOwn(db, viewer, id, day))) return LOCKED;
+  const bills = await db.select({ id: files.id }).from(files).where(billOf(id));
+  await together(db, [db.delete(expenses).where(own(viewer, id, day)), db.delete(files).where(billOf(id))]);
+  await dropContent(db, bills);
+  return { ok: true };
 }
 
 const inRange = (viewer: Viewer, t: typeof expenses | typeof advances, q: Range) => and(

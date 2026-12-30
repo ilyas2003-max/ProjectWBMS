@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
-import type { Db } from '../db/client.ts';
+import { together, type Db } from '../db/client.ts';
 import { loginEvents, sessions, staff } from '../db/schema.ts';
 import { checkPin, hashPin, isPin, normalPhone } from '../lib/pin.ts';
 import type { Viewer } from '../lib/roles.ts';
@@ -23,11 +23,11 @@ export async function login(db: Db, phoneInput: string, pin: string, now: Date, 
   const phone = normalPhone(phoneInput);
   if (!phone || !isPin(pin)) return { ok: false, error: 'Enter your 10-digit phone number and 4-digit PIN.' };
 
-  const lockMinutes = sql`least(240, 15 * power(2, least(10, ${staff.failedAttempts} + 1 - ${FREE_TRIES})))`;
+  const lockMinutes = sql`min(240, 15 * (1 << min(10, ${staff.failedAttempts} + 1 - ${FREE_TRIES})))`;
   const [person] = await db.update(staff).set({
     failedAttempts: sql`${staff.failedAttempts} + 1`,
     lockedUntil: sql`case when ${staff.failedAttempts} + 1 >= ${FREE_TRIES}
-      then ${now.toISOString()}::timestamptz + ${lockMinutes} * interval '1 minute' end`,
+      then ${now.getTime()} + ${lockMinutes} * 60000 end`,
   }).where(and(
     eq(staff.phone, phone), eq(staff.active, true), or(isNull(staff.lockedUntil), lte(staff.lockedUntil, now)),
   )).returning();
@@ -49,14 +49,14 @@ export async function login(db: Db, phoneInput: string, pin: string, now: Date, 
   }
 
   const token = randomBytes(32).toString('base64url');
-  await db.transaction(async (tx) => {
-    await tx.update(staff).set({ failedAttempts: 0, lockedUntil: null }).where(eq(staff.id, person.id));
-    await tx.delete(sessions).where(and(eq(sessions.staffId, person.id), lte(sessions.expiresAt, now)));
-    await tx.insert(sessions).values({
+  await together(db, [
+    db.update(staff).set({ failedAttempts: 0, lockedUntil: null }).where(eq(staff.id, person.id)),
+    db.delete(sessions).where(and(eq(sessions.staffId, person.id), lte(sessions.expiresAt, now))),
+    db.insert(sessions).values({
       tokenHash: hashToken(token), staffId: person.id, expiresAt: new Date(now.getTime() + SESSION_DAYS * 86_400_000),
-    });
-    await tx.insert(loginEvents).values({ staffId: person.id, kind: 'login', device, at: now });
-  });
+    }),
+    db.insert(loginEvents).values({ staffId: person.id, kind: 'login', device, at: now }),
+  ]);
   return { ok: true, token, role: person.role };
 }
 

@@ -1,49 +1,63 @@
 // Prepares the database: creates or updates the tables, then the first Admin account. The Admin adds everyone else.
 //   npm run db:setup            asks for the Admin's name, phone and PIN
 //   npm run db:setup -- --demo  sample staff and reports, only for the database on this computer
-// Stop "npm run dev" first when using the database on this computer: only one program can open it.
-import { existsSync } from 'node:fs';
+//   npm run db:setup:online     the same as the first, for the database of the live site
+import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
-import { connect } from '../src/db/client.ts';
+import { openLocal } from '../src/db/local.ts';
 import { departments, settings, staff } from '../src/db/schema.ts';
 import { hashPin, isPin, normalPhone } from '../src/lib/pin.ts';
 import type { Role, Viewer } from '../src/lib/roles.ts';
 import { addDays, localTime } from '../src/lib/time.ts';
 import { submitReport } from '../src/server/reports.ts';
 
-if (existsSync('.env')) process.loadEnvFile('.env');
-const demo = process.argv.includes('--demo');
-if (demo && process.env.DATABASE_URL) {
-  console.error('Demo data is only for the database on this computer, but DATABASE_URL is set.');
-  process.exit(1);
+const today = localTime(new Date()).day;
+if (process.argv.includes('--online')) {
+  await setUpOnline();
+  process.exit();
 }
 
-const { db, migrate, close } = await connect();
+const demo = process.argv.includes('--demo');
+const { db, migrate, close } = openLocal();
 try {
   await migrate();
-  const today = localTime(new Date()).day;
   const people = await db.select({ id: staff.id }).from(staff).limit(1);
   await db.insert(settings).values({ goLive: demo ? addDays(today, -6) : today }).onConflictDoNothing();
 
   if (people.length) console.log('Tables are up to date. Accounts already exist, so nothing was added.');
-  else if (demo) await addDemo(today);
-  else await addAdmin();
+  else if (demo) await addDemo();
+  else {
+    await db.insert(staff).values({ ...await askAdmin(), role: 'admin' });
+    console.log('Ready. Start the app with: npm run dev');
+  }
 } finally {
-  await close();
+  close();
 }
 
-async function addAdmin() {
+async function askAdmin() {
   const ask = createInterface({ input: process.stdin, output: process.stdout });
   const name = (await ask.question("Admin's name: ")).trim();
   const phone = normalPhone(await ask.question('Phone (10 digits): '));
   const pin = (await ask.question('4-digit PIN: ')).trim();
   ask.close();
   if (!name || !phone || !isPin(pin)) throw new Error('Not saved: a name, a 10-digit phone and a 4-digit PIN are needed.');
-  await db.insert(staff).values({ name, phone, role: 'admin', pinHash: await hashPin(pin) });
-  console.log('Ready. Start the app with: npm run dev');
+  return { name, phone, pinHash: await hashPin(pin) };
 }
 
-async function addDemo(today: string) {
+/** Through Wrangler, which is signed in to the Cloudflare account. Never touches a site that already has accounts. */
+async function setUpOnline() {
+  const wrangler = (...args: string[]) => execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  const query = (command: string) => JSON.parse(wrangler('execute', 'dwms', '--remote', '--json', '--command', command))[0].results;
+  wrangler('migrations', 'apply', 'dwms', '--remote');
+  query(`insert into settings (go_live) values ('${today}') on conflict do nothing`);
+  if (query('select 1 from staff limit 1').length) return console.log('Tables are up to date. Accounts already exist, so nothing was added.');
+  const { name, phone, pinHash } = await askAdmin();
+  query(`insert into staff (id, name, phone, pin_hash, role, created_at)
+    values ('${crypto.randomUUID()}', '${name.replaceAll("'", "''")}', '${phone}', '${pinHash}', 'admin', ${Date.now()})`);
+  console.log('Ready. This Admin can now log in to the live site.');
+}
+
+async function addDemo() {
   const [sales, factory] = await db.insert(departments).values([{ name: 'Sales' }, { name: 'Factory' }]).returning();
   const pinHash = await hashPin('1234');
   const start = new Date(`${addDays(today, -6)}T00:00:00+05:30`);
