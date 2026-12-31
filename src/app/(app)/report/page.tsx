@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { homeFor, sendsReports } from '@/lib/roles.ts';
 import { getDb } from '@/db/index.ts';
 import { isClosed, onTimeLimit } from '@/lib/rules.ts';
 import { formatDay, formatMinutes, formatTime, localTime } from '@/lib/time.ts';
@@ -16,6 +18,7 @@ export const metadata: Metadata = { title: 'Daily Report' };
 
 export default async function ReportPage() {
   const viewer = await requireViewer();
+  if (!sendsReports(viewer.role)) redirect(homeFor(viewer.role));
   const db = await getDb();
   const now = new Date();
   const { day, minutes } = localTime(now);
@@ -33,7 +36,7 @@ export default async function ReportPage() {
       <div className="card divide-y divide-gray-200">
       {row.reports.map((r) => (
         <SlotForm
-          key={`${day} ${r.slot}`} slot={r.slot} savedText={r.text} clients={clients} savedClients={r.clientIds} photos={r.photos} place={r.place} status={r.status}
+          key={`${day} ${r.slot}`} slot={r.slot} savedText={r.text} clients={clients} savedClients={r.clientIds} photos={r.photos} place={r.place} spot={r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : null} status={r.status}
           sentAt={r.submittedAt && formatTime(r.submittedAt)} limit={formatMinutes(onTimeLimit(r.slot, times))}
           lateUntil={r.slot === 'morning' && minutes >= times.attendanceCutoff ? formatMinutes(times.morningDeadline) : null}
           closedAt={!r.submittedAt && isClosed(r.slot, times, now) ? formatMinutes(times.morningDeadline) : null}

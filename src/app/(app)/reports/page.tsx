@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { AutoForm } from '@/components/auto-form.tsx';
 import { DateChips } from '@/components/date-chips.tsx';
+import { DailyReportsList } from '@/components/daily-reports-list.tsx';
 import { DataTable } from '@/components/data-table.tsx';
 import { DayDetail } from '@/components/day-detail.tsx';
 import { OverviewReport } from '@/components/overview-report.tsx';
@@ -58,7 +59,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
       {f.tab === 'overview' ? (
         <OverviewReport data={overview(data)} heads={data.heads} showAdvance={data.showAdvance} showIdle={q.idle === '1'}
           idleLink={`/reports?${filterQuery(f, q.idle === '1' ? {} : { idle: '1' })}`} excelLink={`/reports/export?${query}`} pdfLink={`/print?${query}`}
-          staffLink={(id) => `/reports?${filterQuery(f, { tab: 'reports', staff: id })}`} />
+          staffLink={(id) => `/reports/staff/${id}?${filterQuery({ ...f, staffId: undefined, departmentId: undefined })}`} />
       ) : (
         <div className="space-y-6">
           {tables.map((t, i) => (
@@ -67,7 +68,8 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
                 <h2 className="section-title">{t.name} <span className="font-normal text-gray-500">({t.rows.length})</span></h2>
                 {i === 0 && <p className="flex gap-2"><a className="chip font-semibold text-black" href={`/reports/export?${query}`}><Download className="size-3.5" aria-hidden />Excel</a><a className="chip font-semibold text-black" href={`/print?${query}`} target="_blank">PDF</a></p>}
               </div>
-              <DataTable table={t} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />
+              {f.tab === 'reports' ? <DailyReportsList data={data} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />
+                : <DataTable table={t} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />}
             </section>
           ))}
         </div>

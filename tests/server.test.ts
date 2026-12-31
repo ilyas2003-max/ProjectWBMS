@@ -177,9 +177,11 @@ describe('who sees what', () => {
     expect(await names('manager')).toEqual(['manager', 'zeba']);
     expect(await names('finance')).toEqual(['finance', 'manager', 'omar', 'zeba']);
     expect(await names('ceo')).toEqual(['finance', 'manager', 'omar', 'zeba']); // CEO is not listed as absent
-    expect(await dayOf('ceo', 'ceo')).toBeDefined(); // but can still open today's report page
-    await send('ceo', 'morning', '09:00');
-    expect(await names('finance')).toContain('ceo');
+    expect(await dayOf('ceo', 'ceo')).toBeUndefined(); // and sends no reports
+    expect(await send('ceo', 'morning', '09:00')).toMatchObject({ ok: false });
+    expect(await dayOf('admin', 'admin')).toBeDefined(); // Admin is not listed as absent, but can still send one
+    await send('admin', 'morning', '09:00');
+    expect(await names('finance')).toContain('admin');
     expect(await loadDays(db, people.zeba, { from: DAY, to: DAY, staffId: people.omar.id }, ist('23:00'))).toEqual([]);
     expect(await mayOpen(db, people.manager, people.omar.id)).toBe(false);
     expect(await mayOpen(db, people.zeba, people.zeba.id)).toBe(false);

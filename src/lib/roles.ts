@@ -25,6 +25,10 @@ export const canUseComments = (v: Viewer, staffId: string) => reviewsAttendance(
 /** Finance, CEO and COO decide advances. Admin sees them in the reports but cannot decide them. */
 export const seesAdvances = (r: Role) => reviewsAttendance(r) || r === 'admin';
 export const canDecideAdvance = (v: Viewer, staffId: string) => reviewsAttendance(v.role) && v.id !== staffId;
+/** Gives one task to several people and departments at once. */
+export const assignsMany = (r: Role) => r === 'ceo' || r === 'admin';
+/** The CEO does not send daily reports. */
+export const sendsReports = (r: Role) => r !== 'ceo';
 export const canRecordVoice = (r: Role) => r === 'ceo' || r === 'coo';
 
 /** Admin, CEO and COO have the same rights here: every account, theirs included, departments and report times. */

@@ -3,7 +3,7 @@ import { oneOf, together, type Db } from '../db/client.ts';
 import { attendance, attendanceComments, dailyReports, departments, settings, staff } from '../db/schema.ts';
 import { distanceM, usualPlace, USUAL_DAYS, USUAL_RADIUS_M, type Point } from '../lib/geo.ts';
 import {
-  canSee, canUseComments, canVerify, isTop, seesEveryone, seesLocationFlag, seesTeam, type Viewer,
+  canSee, canUseComments, canVerify, isTop, sendsReports, seesEveryone, seesLocationFlag, seesTeam, type Viewer,
 } from '../lib/roles.ts';
 import {
   attendanceFor, isClosed, reportStatus, SLOTS, type AttendanceStatus, type ReportStatus, type Slot, type Times,
@@ -37,6 +37,7 @@ export type SubmitResult = { ok: true } | Fail
 export async function submitReport(
   db: Db, viewer: Viewer, input: ReportInput, now: Date, placeName: (p: Point) => Promise<string>,
 ): Promise<SubmitResult> {
+  if (!sendsReports(viewer.role)) return { ok: false, error: 'The CEO does not send daily reports.' };
   const { day } = localTime(now);
   const times = await getSettings(db);
   const mine = and(eq(dailyReports.staffId, viewer.id), eq(dailyReports.day, day), eq(dailyReports.slot, input.slot));
@@ -74,6 +75,7 @@ export async function submitReport(
   }
 
   const clientIds = input.clients || !existing ? await resolveClients(db, input.clients ?? NO_CLIENTS) : existing.clientIds;
+  if (!Array.isArray(clientIds)) return clientIds;
   const changes = { text: input.text, clientIds, updatedAt: now };
   await together(db, [
     where ? db.insert(dailyReports).values({ staffId: viewer.id, day, slot: input.slot, submittedAt: now, ...changes, ...where })
@@ -103,7 +105,7 @@ async function recordAttendance(db: Db, staffId: string, day: string, times: Set
 }
 
 export type DayReport = {
-  slot: Slot; status: ReportStatus; text: string; submittedAt: Date | null; place: string;
+  slot: Slot; status: ReportStatus; text: string; submittedAt: Date | null; place: string; lat: number | null; lng: number | null;
   clientIds: string[]; clients: string[]; photos: FileRef[];
   /** Only CEO, COO and Admin receive this. */
   flag: { distanceKm: string; usualPlace: string; reason: string } | null;
@@ -156,7 +158,7 @@ export async function loadDays(
       if (!hasAny && (day < times.goLive || day < localTime(p.createdAt).day)) continue;
       // Former staff, and CEO/COO/Admin who do not send reports, are not listed as absent.
       // Their own page for today still opens, so they can send one.
-      const ownToday = p.id === viewer.id && q.staffId === viewer.id && day === today;
+      const ownToday = p.id === viewer.id && q.staffId === viewer.id && day === today && sendsReports(p.role);
       if (!hasAny && (!p.active || isTop(p.role)) && !ownToday) continue;
       const mark = markAt.get(`${p.id} ${day}`);
       rows.push({
@@ -166,7 +168,7 @@ export async function loadDays(
           const r = sent[i];
           return {
             slot, status: reportStatus(slot, day, r?.submittedAt ?? null, times, now),
-            text: r?.text ?? '', submittedAt: r?.submittedAt ?? null, place: r?.place ?? '',
+            text: r?.text ?? '', submittedAt: r?.submittedAt ?? null, place: r?.place ?? '', lat: r?.lat ?? null, lng: r?.lng ?? null,
             clientIds: r?.clientIds ?? [], clients: names(r?.clientIds ?? []), photos: r ? photos.get(r.id) ?? [] : [],
             flag: r?.differentLocation && seesLocationFlag(viewer.role)
               ? { distanceKm: ((r.distanceM ?? 0) / 1000).toFixed(1), usualPlace: r.usualPlace ?? '', reason: r.locationReason ?? '' }

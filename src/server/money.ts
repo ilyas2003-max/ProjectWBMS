@@ -26,7 +26,9 @@ export async function saveExpense(db: Db, viewer: Viewer, id: string | null, inp
   if (bad) return bad;
   const isClient = input.category === 'client';
   if (isClient && !choice.ids.length && !choice.newName.trim()) return { ok: false, error: 'Choose the client this expense is for.' };
-  const [clientId = null] = isClient ? await resolveClients(db, choice) : [];
+  const chosen = isClient ? await resolveClients(db, choice) : [];
+  if (!Array.isArray(chosen)) return chosen;
+  const [clientId = null] = chosen;
   const values = { ...fields, clientId };
   if (id && !(await isOwn(db, viewer, id, day))) return LOCKED;
   const saved = id ?? crypto.randomUUID();

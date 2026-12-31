@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, lt, lte, ne, or, sql, type SQL } from
 import { alias } from 'drizzle-orm/sqlite-core';
 import { oneOf, together, type Db } from '../db/client.ts';
 import { departments, staff, taskNotes, tasks } from '../db/schema.ts';
-import { canRecordVoice, isTop, seesEveryone, type Role, type Viewer } from '../lib/roles.ts';
+import { assignsMany, canRecordVoice, isTop, seesEveryone, type Role, type Viewer } from '../lib/roles.ts';
 import { addDays, fromLocalInput, localTime } from '../lib/time.ts';
 import type { FileRef, Priority, TaskStatus } from '../lib/work.ts';
 import { clientNames, NO_CLIENTS, resolveClients, type ClientChoice } from './clients.ts';
@@ -12,26 +12,27 @@ import type { Fail } from './reports.ts';
 type Row = typeof tasks.$inferSelect;
 export type Target = { kind: 'person' | 'department'; id: string } | { kind: 'everyone' };
 export type TaskInput = {
-  title: string; details?: string; priority: Priority; target: Target; dueDay?: string | null; remindAt?: Date | null;
+  title: string; details?: string; priority: Priority; targets: Target[]; dueDay?: string | null; remindAt?: Date | null;
   clients?: ClientChoice; fileIds?: string[]; voiceId?: string | null;
 };
 export type Note = { id: string; text: string; author: string; at: Date; private: boolean; files: FileRef[] };
-export type TaskView = Pick<Row, 'id' | 'title' | 'details' | 'priority' | 'status' | 'day' | 'dueDay' | 'remindAt' | 'createdAt' | 'completedDay' | 'assigneeId' | 'departmentId' | 'everyone' | 'clientIds'> & {
+export type TaskView = Pick<Row, 'id' | 'title' | 'details' | 'priority' | 'status' | 'day' | 'dueDay' | 'remindAt' | 'createdAt' | 'completedDay' | 'assigneeIds' | 'departmentIds' | 'everyone' | 'clientIds'> & {
   createdBy: string; creatorRole: Role; target: string; clients: string[]; files: FileRef[]; voice: FileRef[]; notes: Note[];
   mayUpdate: boolean; mayDelete: boolean;
 };
 
 /** The task is this person's work. */
-export const isFor = (p: { id: string; departmentId: string | null }, t: Pick<Row, 'everyone' | 'assigneeId' | 'departmentId'>) =>
-  t.everyone || t.assigneeId === p.id || (t.departmentId !== null && t.departmentId === p.departmentId);
+export const isFor = (p: { id: string; departmentId: string | null }, t: Pick<Row, 'everyone' | 'assigneeIds' | 'departmentIds'>) =>
+  t.everyone || t.assigneeIds.includes(p.id) || (p.departmentId !== null && t.departmentIds.includes(p.departmentId));
+const listHas = (list: typeof tasks.assigneeIds, id: string) => sql`exists (select 1 from json_each(${list}) where value = ${id})`;
 const forMe = (v: Viewer) => or(
-  eq(tasks.everyone, true), eq(tasks.assigneeId, v.id), v.departmentId ? eq(tasks.departmentId, v.departmentId) : undefined,
+  eq(tasks.everyone, true), listHas(tasks.assigneeIds, v.id), v.departmentId ? listHas(tasks.departmentIds, v.departmentId) : undefined,
 );
 
 function visible(v: Viewer): SQL | undefined {
   if (seesEveryone(v.role)) return undefined;
   const team = v.role === 'manager' && v.departmentId
-    ? sql`${tasks.assigneeId} in (select ${staff.id} from ${staff} where ${staff.departmentId} = ${v.departmentId})` : undefined;
+    ? sql`exists (select 1 from json_each(${tasks.assigneeIds}) j join ${staff} on ${staff.id} = j.value where ${staff.departmentId} = ${v.departmentId})` : undefined;
   return or(forMe(v), eq(tasks.createdBy, v.id), team);
 }
 const mayUpdate = (v: Viewer, t: Row) => isFor(v, t) || t.createdBy === v.id || isTop(v.role);
@@ -44,11 +45,16 @@ export async function findTask(db: Db, viewer: Viewer, id: string): Promise<Row 
 }
 
 export async function createTask(db: Db, viewer: Viewer, input: TaskInput, now: Date): Promise<{ ok: true; id: string } | Fail> {
-  const { target } = input;
-  if (target.kind !== 'everyone') {
-    const from = target.kind === 'person' ? staff : departments;
-    const [found] = await db.select({ id: from.id }).from(from).where(and(eq(from.id, target.id), eq(from.active, true)));
-    if (!found) return { ok: false, error: 'Choose who should do this task.' };
+  const everyone = input.targets.some((t) => t.kind === 'everyone');
+  const idsOf = (kind: Target['kind']) => [...new Set(input.targets.flatMap((t) => (t.kind === kind && 'id' in t ? [t.id] : [])))];
+  const people = everyone ? [] : idsOf('person');
+  const depts = everyone ? [] : idsOf('department');
+  if (!everyone && !people.length && !depts.length) return { ok: false, error: 'Choose who should do this task.' };
+  if (input.targets.length > 1 && !assignsMany(viewer.role)) return { ok: false, error: 'Choose one person or department.' };
+  for (const [from, list] of [[staff, people], [departments, depts]] as const) {
+    if (!list.length) continue;
+    const found = await db.select({ id: from.id }).from(from).where(and(oneOf(from.id, list), eq(from.active, true)));
+    if (found.length !== list.length) return { ok: false, error: 'Choose who should do this task.' };
   }
   const { day } = localTime(now);
   if (input.dueDay && input.dueDay < day) return { ok: false, error: 'The due date is in the past.' };
@@ -59,12 +65,12 @@ export async function createTask(db: Db, viewer: Viewer, input: TaskInput, now: 
   const bad = await checkFiles(db, viewer, fileIds) ?? await checkFiles(db, viewer, voiceIds, /^audio\//);
   if (bad) return bad;
   const clientIds = await resolveClients(db, input.clients ?? NO_CLIENTS);
+  if (!Array.isArray(clientIds)) return clientIds;
   const id = crypto.randomUUID();
   await together(db, [
     db.insert(tasks).values({
       id, title: input.title, details: input.details ?? '', priority: input.priority, day, dueDay: input.dueDay, remindAt: input.remindAt,
-      assigneeId: target.kind === 'person' ? target.id : null, departmentId: target.kind === 'department' ? target.id : null,
-      everyone: target.kind === 'everyone', clientIds, createdBy: viewer.id, createdAt: now,
+      assigneeIds: people, departmentIds: depts, everyone, clientIds, createdBy: viewer.id, createdAt: now,
     }),
     ...attach(db, viewer, fileIds, 'task', id), ...attach(db, viewer, voiceIds, 'voice', id),
   ]);
@@ -104,21 +110,24 @@ export async function addNote(
 const creator = alias(staff, 'creator');
 
 async function view(db: Db, viewer: Viewer, where: SQL | undefined): Promise<TaskView[]> {
-  const rows = await db.select({
-    t: tasks, createdBy: creator.name, creatorRole: creator.role, assignee: staff.name, department: departments.name,
-  }).from(tasks).innerJoin(creator, eq(creator.id, tasks.createdBy)).leftJoin(staff, eq(staff.id, tasks.assigneeId))
-    .leftJoin(departments, eq(departments.id, tasks.departmentId)).where(and(visible(viewer), where)).orderBy(desc(tasks.createdAt));
+  const rows = await db.select({ t: tasks, createdBy: creator.name, creatorRole: creator.role })
+    .from(tasks).innerJoin(creator, eq(creator.id, tasks.createdBy)).where(and(visible(viewer), where)).orderBy(desc(tasks.createdAt));
   if (!rows.length) return [];
   const ids = rows.map((r) => r.t.id);
-  const [names, taskFiles, voice, noteRows] = await Promise.all([
+  const [names, taskFiles, voice, noteRows, staffRows, deptRows] = await Promise.all([
     clientNames(db), filesOf(db, 'task', ids), filesOf(db, 'voice', ids),
     db.select({ n: taskNotes, author: staff.name }).from(taskNotes).innerJoin(staff, eq(staff.id, taskNotes.authorId))
       .where(oneOf(taskNotes.taskId, ids)).orderBy(asc(taskNotes.createdAt)),
+    db.select({ id: staff.id, name: staff.name }).from(staff), db.select({ id: departments.id, name: departments.name }).from(departments),
   ]);
+  const person = new Map(staffRows.map((p) => [p.id, p.name]));
+  const dept = new Map(deptRows.map((d) => [d.id, `${d.name} department`]));
+  const targetOf = (t: Row) => (t.everyone ? 'Everyone'
+    : [...t.departmentIds.map((id) => dept.get(id)), ...t.assigneeIds.map((id) => person.get(id))].filter(Boolean).join(', '));
   const notes = noteRows.filter((r) => noteIsVisible(viewer, r.n));
   const noteFiles = await filesOf(db, 'note', notes.map((r) => r.n.id));
-  return rows.map(({ t, assignee, department, createdBy, creatorRole }) => ({
-    ...t, createdBy, creatorRole, target: t.everyone ? 'Everyone' : assignee ?? `${department} department`,
+  return rows.map(({ t, createdBy, creatorRole }) => ({
+    ...t, createdBy, creatorRole, target: targetOf(t),
     clients: names(t.clientIds), files: taskFiles.get(t.id) ?? [], voice: voice.get(t.id) ?? [],
     notes: notes.filter((r) => r.n.taskId === t.id).map(({ n, author }) => ({
       id: n.id, text: n.text, author, at: n.createdAt, private: n.visibleTo !== null, files: noteFiles.get(n.id) ?? [],

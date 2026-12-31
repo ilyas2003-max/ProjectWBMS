@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useTransition } from 'react';
 import { submitReportAction } from '@/app/actions.ts';
 import { ClientPicker } from '@/components/client-picker.tsx';
 import { FileLinks } from '@/components/file-links.tsx';
+import { Place } from '@/components/place.tsx';
 import { FilePicker } from '@/components/files.tsx';
 import { SLOT_NAME, type ReportStatus, type Slot } from '@/lib/rules.ts';
 import type { FileRef } from '@/lib/work.ts';
@@ -16,7 +17,7 @@ const HINT: Record<Slot, string> = {
 };
 type Location = { lat: number; lng: number; accuracyM: number };
 type Props = {
-  slot: Slot; savedText: string; clients: Client[]; savedClients: string[]; photos: FileRef[]; place: string; status: ReportStatus; sentAt: string | null; limit: string;
+  slot: Slot; savedText: string; clients: Client[]; savedClients: string[]; photos: FileRef[]; place: string; spot: { lat: number; lng: number } | null; status: ReportStatus; sentAt: string | null; limit: string;
   /** Morning only, once the on-time limit has passed. */
   lateUntil: string | null; closedAt: string | null;
 };
@@ -26,15 +27,14 @@ const locate = () => new Promise<Location>((ok, fail) => {
   navigator.geolocation.getCurrentPosition(
     ({ coords: c }) => ok({ lat: c.latitude, lng: c.longitude, accuracyM: c.accuracy }),
     (e) => fail(new Error(e.code === e.PERMISSION_DENIED
-      ? 'Location is blocked. Allow it for this site in your browser settings, then tap Location again.'
+      ? 'Location is blocked. Allow it for this site in your browser settings, then submit again.'
       : 'Your location was not found. Turn on GPS and try again.')),
     { enableHighAccuracy: true, timeout: 20_000, maximumAge: 60_000 },
   );
 });
 
-export function SlotForm({ slot, savedText, clients, savedClients, photos, place, status, sentAt, limit, lateUntil, closedAt }: Props) {
+export function SlotForm({ slot, savedText, clients, savedClients, photos, place, spot, status, sentAt, limit, lateUntil, closedAt }: Props) {
   const [text, setText] = useState(savedText);
-  const [location, setLocation] = useState<Location | null>(null);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
   const [away, setAway] = useState<{ distanceKm: string; usualPlace: string } | null>(null);
@@ -47,17 +47,17 @@ export function SlotForm({ slot, savedText, clients, savedClients, photos, place
   const changed = text.trim() !== savedText.trim() || choice !== null || added.length > 0;
   const name = `${SLOT_NAME[slot]} Report`;
 
-  const addLocation = async () => {
-    setError('');
-    setLocating(true);
-    try { setLocation(await locate()); } catch (e) { setError((e as Error).message); }
-    setLocating(false);
-  };
+  /** The location is found by itself when a report is first sent; an edit keeps the first one. */
   const submit = (reason?: string) => start(async () => {
     setError('');
+    let location: Location | undefined;
+    if (!sent) {
+      setLocating(true);
+      try { location = await locate(); } catch (e) { setError((e as Error).message); return; } finally { setLocating(false); }
+    }
     try {
-      const r = await submitReportAction({ slot, text, reason, location: location ?? undefined, clients: choice ?? undefined, photoIds: added.map((f) => f.id) });
-      if (r.ok) { setAway(null); setLocation(null); setChoice(null); setAdded([]); setRound((n) => n + 1); }
+      const r = await submitReportAction({ slot, text, reason, location, clients: choice ?? undefined, photoIds: added.map((f) => f.id) });
+      if (r.ok) { setAway(null); setChoice(null); setAdded([]); setRound((n) => n + 1); }
       else if ('needsReason' in r) setAway(r);
       else { setAway(null); setError(r.error); }
     } catch {
@@ -83,22 +83,19 @@ export function SlotForm({ slot, savedText, clients, savedClients, photos, place
             <textarea aria-label={name} className={`input min-h-24 resize-y ${sent && onTime && slot === 'morning' ? 'text-blue-700' : ''}`} rows={3} maxLength={5000} placeholder={HINT[slot]} value={text} onChange={(e) => setText(e.target.value)} />
             <div key={round} className="mt-2">
               <ClientPicker clients={clients} multiple initial={savedClients} onChange={setChoice} empty="No client" />
-              {sent && <p className="mt-2 flex gap-1 text-xs text-gray-700"><MapPin className="mt-0.5 size-3.5 shrink-0 text-green-700" aria-hidden />{place}</p>}
+              {sent && spot && <Place place={place} {...spot} className="text-gray-700" />}
               <FileLinks files={photos} />
               <div className="mt-2 flex flex-wrap items-start gap-2">
-                <button type="button" className={`chip ${sent || location ? 'border-green-300 text-green-700 disabled:opacity-100' : ''}`} onClick={addLocation} disabled={sent || locating || pending}
-                  title={sent ? 'The location of your first submit is kept' : undefined}>
-                  {locating ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <MapPin className="size-4" strokeWidth={1.8} aria-hidden />}
-                  {locating ? 'Finding you…' : location ? `Location added (±${Math.round(location.accuracyM)} m)` : 'Location'}
-                </button>
                 <FilePicker name="photoIds" label="Add photo" accept="image/*" multiple onChange={setAdded} Icon={ImagePlus} look="chip" />
               </div>
             </div>
-            {!sent && !location && !error && <p className="mt-1.5 flex gap-1 text-[11px] text-amber-700"><MapPin className="mt-0.5 size-3 shrink-0" aria-hidden />Location is required — tap the Location button before submitting.</p>}
+            {!sent && !error && <p className="mt-1.5 flex gap-1 text-[11px] text-gray-500">
+              {locating ? <LoaderCircle className="mt-0.5 size-3 shrink-0 animate-spin" aria-hidden /> : <MapPin className="mt-0.5 size-3 shrink-0" aria-hidden />}
+              {locating ? 'Finding your location…' : 'Your location is added by itself when you submit.'}</p>}
             {sent && <p className="mt-1.5 text-[11px] text-gray-500">You can edit this until midnight.</p>}
             {error && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{error}</p>}
           </div>
-          <button type="button" className="btn size-11 px-0 sm:size-10" aria-label={`${sent ? 'Update' : 'Submit'} ${name}`} title={sent ? 'Update' : 'Submit'} onClick={() => submit()} disabled={pending || !text.trim() || (sent ? !changed : !location)}>
+          <button type="button" className="btn size-11 px-0 sm:size-10" aria-label={`${sent ? 'Update' : 'Submit'} ${name}`} title={sent ? 'Update' : 'Submit'} onClick={() => submit()} disabled={pending || !text.trim() || (sent && !changed)}>
             {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <SendHorizontal className="size-4" aria-hidden />}
           </button>
         </>

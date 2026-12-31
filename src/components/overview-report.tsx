@@ -60,8 +60,8 @@ export function OverviewReport({ data, heads, showAdvance, showIdle, idleLink, e
                   </span>
                   <span className="col-span-3 sm:col-span-1"><Name>Reports</Name><b className="font-semibold text-blue-700">{r.onTime}</b> on time · <b className="font-semibold text-red-600">{r.late}</b> late · {r.missed} missed</span>
                   <span className="tabular-nums"><Name>Tasks</Name><b className="text-green-700">{r.done}</b> <span className="text-gray-500">/ {r.tasks}</span></span>
-                  <span className="font-medium tabular-nums sm:text-right"><Name>Expense</Name>{r.spent ? formatMoney(r.spent) : '—'}</span>
-                  {showAdvance && <span className="font-medium text-green-700 tabular-nums sm:text-right"><Name>Advance</Name>{r.advance ? formatMoney(r.advance) : '—'}</span>}
+                  <span className="font-medium tabular-nums sm:text-right"><Name>Expense</Name>{r.spent ? formatMoney(r.spent) : <span className="text-gray-400">—</span>}</span>
+                  {showAdvance && <span className="font-medium text-green-700 tabular-nums sm:text-right"><Name>Advance</Name>{r.advance ? formatMoney(r.advance) : <span className="text-gray-400">—</span>}</span>}
                   <ChevronRight className="hidden size-4 text-gray-400 sm:block" aria-hidden />
                 </Link>
               </li>

@@ -48,8 +48,8 @@ const upload = async (v: string, mime = 'image/png') => {
   if (!r.ok) throw new Error(r.error);
   return r.file.id;
 };
-const give = async (by: string, target: TaskInput['target'], o: Partial<TaskInput> = {}, now = NOW) => {
-  const r = await createTask(db, who[by], { title: 'Job', priority: 'medium', target, ...o }, now);
+const give = async (by: string, target: TaskInput['targets'][number], o: Partial<TaskInput> = {}, now = NOW) => {
+  const r = await createTask(db, who[by], { title: 'Job', priority: 'medium', targets: [target], ...o }, now);
   if (!r.ok) throw new Error(r.error);
   return r.id;
 };
@@ -65,6 +65,17 @@ describe('tasks', () => {
     expect((await titles('omar')).sort()).toEqual(['all', 'person']);
     expect(await titles('zeba', 'given')).toEqual(['person']);
     expect(await titles('zeba', 'top')).toEqual(['dept']);
+  });
+  it('goes to several people and departments at once, from the CEO and Admin only', async () => {
+    const both = [to('omar'), { kind: 'department' as const, id: sales }];
+    expect(await createTask(db, who.manager, { title: 'x', priority: 'low', targets: both }, NOW)).toMatchObject({ ok: false });
+    await give('ceo', to('omar'), { title: 'many', targets: both });
+    await give('admin', to('omar'), { title: 'pair', targets: [to('zeba'), to('omar')] });
+    for (const name of ['zeba', 'manager', 'omar']) expect(await titles(name)).toContain('many');
+    expect(await titles('finance')).toEqual([]);
+    expect((await titles('zeba')).sort()).toEqual(['many', 'pair']);
+    const [t] = await listTasks(db, who.ceo, 'given', NOW);
+    expect(t.target).toBe('Sales department, omar');
   });
   it('keeps older open tasks, drops older completed ones, pins reminders', async () => {
     const old = ist('09:00', '2026-12-28');
@@ -92,10 +103,10 @@ describe('tasks', () => {
   });
   it('takes voice notes only from CEO and COO, and refuses past dates', async () => {
     const voiceId = await upload('zeba', 'audio/webm');
-    expect(await createTask(db, who.zeba, { title: 'x', priority: 'low', target: to('omar'), voiceId }, NOW)).toMatchObject({ ok: false });
+    expect(await createTask(db, who.zeba, { title: 'x', priority: 'low', targets: [to('omar')], voiceId }, NOW)).toMatchObject({ ok: false });
     await give('ceo', to('zeba'), { voiceId: await upload('ceo', 'audio/webm;codecs=opus') });
     expect((await listTasks(db, who.zeba, 'mine', NOW))[0].voice).toHaveLength(1);
-    expect(await createTask(db, who.ceo, { title: 'x', priority: 'low', target: to('omar'), dueDay: '2026-12-29' }, NOW)).toMatchObject({ ok: false });
+    expect(await createTask(db, who.ceo, { title: 'x', priority: 'low', targets: [to('omar')], dueDay: '2026-12-29' }, NOW)).toMatchObject({ ok: false });
   });
 });
 
@@ -103,11 +114,11 @@ describe('files', () => {
   it('cannot be taken by someone else or used twice', async () => {
     const file = await upload('zeba');
     expect(await readFile(db, who.ceo, file)).toBeNull();
-    expect(await createTask(db, who.omar, { title: 'x', priority: 'low', target: to('omar'), fileIds: [file] }, NOW)).toMatchObject({ ok: false });
+    expect(await createTask(db, who.omar, { title: 'x', priority: 'low', targets: [to('omar')], fileIds: [file] }, NOW)).toMatchObject({ ok: false });
     await give('zeba', to('omar'), { fileIds: [file] });
     expect(await readFile(db, who.omar, file)).not.toBeNull();
     expect(await readFile(db, who.manager, file)).toBeNull();
-    expect(await createTask(db, who.zeba, { title: 'x', priority: 'low', target: to('zeba'), fileIds: [file] }, NOW)).toMatchObject({ ok: false });
+    expect(await createTask(db, who.zeba, { title: 'x', priority: 'low', targets: [to('zeba')], fileIds: [file] }, NOW)).toMatchObject({ ok: false });
   });
 });
 
@@ -132,11 +143,13 @@ describe('expenses and advances', () => {
     expect((await deleteExpense(db, who.zeba, e.id, NOW)).ok).toBe(true);
     expect(await seen('zeba')).toBe(0);
   });
-  it('need a client in the client category, and one client has one name', async () => {
-    const forClient = (newName: string) => saveExpense(db, who.zeba, null, { ...lunch, category: 'client', clients: { ids: [], newName } }, NOW);
+  it('need a client in the client category; a new client needs a phone number, and no name or number twice', async () => {
+    const forClient = (newName: string, newPhone = '') => saveExpense(db, who.zeba, null, { ...lunch, category: 'client', clients: { ids: [], newName, newPhone } }, NOW);
     expect((await forClient(' ')).ok).toBe(false);
-    await forClient('Hotel Marina');
-    await forClient(' hotel  marina ');
+    expect((await forClient('Hotel Marina')).ok).toBe(false);
+    expect((await forClient('Hotel Marina', '98765 43210')).ok).toBe(true);
+    expect(await forClient(' hotel  marina ', '9000011111')).toMatchObject({ ok: false, error: expect.stringContaining('already a client') });
+    expect(await forClient('Marina Hotels', '+91 9876543210')).toMatchObject({ ok: false, error: expect.stringContaining('already saved for Hotel Marina') });
     expect(await listClients(db)).toHaveLength(1);
   });
   it('advances are decided once, never by yourself, and hidden from managers; Admin only sees them', async () => {
@@ -165,7 +178,7 @@ describe('reports screen', () => {
   it('saves photos and clients with a report, and an edit keeps them', async () => {
     const photo = await upload('zeba');
     const base = { slot: 'morning' as const, text: 'Plan' };
-    await submitReport(db, who.zeba, { ...base, location: office, photoIds: [photo], clients: { ids: [], newName: 'Acme' } }, ist('09:00'), async () => 'Office');
+    await submitReport(db, who.zeba, { ...base, location: office, photoIds: [photo], clients: { ids: [], newName: 'Acme', newPhone: '9123456780' } }, ist('09:00'), async () => 'Office');
     await submitReport(db, who.zeba, { ...base, text: 'Plan 2' }, ist('09:30'), async () => 'Office');
     const [row] = await loadDays(db, who.manager, { ...Q, staffId: who.zeba.id }, NOW);
     expect(row.reports[0]).toMatchObject({ text: 'Plan 2', clients: ['Acme'], photos: [{ id: photo }] });

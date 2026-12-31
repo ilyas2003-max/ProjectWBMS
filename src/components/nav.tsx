@@ -4,11 +4,11 @@ import { ClipboardList, LayoutGrid, SquareCheckBig, UserCog, Wallet } from 'luci
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-export function Nav({ team, staff }: { team: boolean; staff: boolean }) {
+export function Nav({ team, staff, report }: { team: boolean; staff: boolean; report: boolean }) {
   const path = usePathname();
   const items = [
     { href: '/tasks', name: 'Tasks', Icon: SquareCheckBig, show: true },
-    { href: '/report', name: 'Daily Report', Icon: ClipboardList, show: true },
+    { href: '/report', name: 'Daily Report', Icon: ClipboardList, show: report },
     { href: '/expense', name: 'Expense', Icon: Wallet, show: true },
     // The dashboard of everyone they look after, or for staff their own page.
     { href: team ? '/reports' : '/overview', name: 'Overview', Icon: LayoutGrid, show: true },

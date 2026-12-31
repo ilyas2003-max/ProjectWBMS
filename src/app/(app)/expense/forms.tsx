@@ -67,9 +67,9 @@ export function AdvanceForm() {
       <fieldset className="flex gap-1.5"><legend className="sr-only">Advance type</legend>{ADVANCE_KINDS.map((k, i) => (
         <label key={k} className="flex-1 cursor-pointer rounded-xl flex min-h-11 items-center justify-center border border-gray-300 text-center text-sm sm:min-h-10 font-semibold text-gray-600 has-checked:border-black has-checked:bg-black has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-blue-600"><input type="radio" name="kind" value={k} defaultChecked={i === 0} className="sr-only" />{ADVANCE_KIND_NAME[k]}</label>
       ))}</fieldset>
-      <div className="grid grid-cols-[110px_1fr] gap-2.5">
-        <input className="input" name="amount" inputMode="decimal" required aria-label="Amount (₹)" placeholder="Amount (₹)" />
-        <input className="input" name="reason" maxLength={500} required aria-label="Reason" placeholder="Reason" />
+      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2.5">
+        <label><span className="label">Amount (₹)</span><input className="input" name="amount" inputMode="decimal" required placeholder="0.00" /></label>
+        <label><span className="label">Reason</span><input className="input" name="reason" maxLength={500} required placeholder="Why you need it" /></label>
       </div>
       <button className="btn w-full" disabled={pending}>{pending ? 'Sending…' : 'Request advance'}</button>
       <FormError text={error} />

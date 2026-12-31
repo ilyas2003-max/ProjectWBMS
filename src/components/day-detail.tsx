@@ -1,4 +1,3 @@
-import { MapPin } from 'lucide-react';
 import { getDb } from '@/db/index.ts';
 import type { Viewer } from '@/lib/roles.ts';
 import { onTimeLimit, SLOT_NAME } from '@/lib/rules.ts';
@@ -9,6 +8,7 @@ import { getSettings, loadDays } from '@/server/reports.ts';
 import { loadPersonDay } from '@/server/summary.ts';
 import { Department } from './department.tsx';
 import { FileLinks } from './file-links.tsx';
+import { Place } from './place.tsx';
 import { ReportPill } from './status.tsx';
 
 /** One person's whole day. The page or popup around it has already checked mayOpen. */
@@ -40,7 +40,7 @@ export async function DayDetail({ viewer, staffId, day }: { viewer: Viewer; staf
               <>
                 <p className="mt-1.5 break-words whitespace-pre-wrap">{r.text}</p>
                 {r.clients.length > 0 && <p className="mt-1 text-xs text-gray-600">Client: {r.clients.join(', ')}</p>}
-                <p className="mt-2 flex gap-1.5 text-xs text-gray-600"><MapPin className="size-3.5 shrink-0" aria-hidden />{r.place}</p>
+                {r.lat !== null && r.lng !== null && <Place place={r.place} lat={r.lat} lng={r.lng} />}
                 <FileLinks files={r.photos} />
               </>
             )}

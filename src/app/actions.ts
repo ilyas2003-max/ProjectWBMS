@@ -45,7 +45,7 @@ export async function viewAsAction(f: FormData) {
   redirect('/');
 }
 
-const clientChoice = z.object({ ids: z.array(z.uuid()).max(50), newName: z.string().trim().max(100) });
+const clientChoice = z.object({ ids: z.array(z.uuid()).max(50), newName: z.string().trim().max(100), newPhone: z.string().max(20).optional() });
 const fileIds = z.array(z.uuid()).max(10, 'Attach at most 10 files.');
 
 const reportSchema = z.object({
@@ -110,20 +110,20 @@ const done = <T extends { ok: boolean }>(r: T): T => {
   return r;
 };
 const ids = (f: FormData, k: string) => f.getAll(k).map(String).filter(Boolean);
-const clientsIn = (f: FormData) => ({ ids: ids(f, 'clientIds'), newName: field(f, 'newClient') });
+const clientsIn = (f: FormData) => ({ ids: ids(f, 'clientIds'), newName: field(f, 'newClient'), newPhone: field(f, 'newClientPhone') });
 const optional = (f: FormData, k: string) => field(f, k) || null;
 
 const taskSchema = z.object({
   title: z.string().min(1, 'Write the task first.').max(300),
   details: z.string().max(5000),
   priority: z.enum(PRIORITIES, 'Choose a priority.'),
-  target: z.string().transform((v, ctx): tasks.Target => {
+  targets: z.array(z.string().transform((v, ctx): tasks.Target => {
     const [kind, id] = v.split(':');
     if (kind === 'everyone') return { kind };
     if ((kind === 'person' || kind === 'department') && z.uuid().safeParse(id).success) return { kind, id };
     ctx.addIssue('Choose who should do this task.');
     return z.NEVER;
-  }),
+  })).min(1, 'Choose who should do this task.').max(500),
   dueDay: z.string().refine(isDay, 'Check the due date.').nullable(),
   remindAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Check the reminder time.').transform(fromLocalInput).nullable(),
   clients: clientChoice, fileIds, voiceId: z.uuid().nullable(),
@@ -132,7 +132,7 @@ const taskSchema = z.object({
 export async function createTaskAction(f: FormData): Promise<Result> {
   const viewer = await requireViewer();
   const p = taskSchema.safeParse({
-    title: field(f, 'title'), details: field(f, 'details'), priority: field(f, 'priority'), target: field(f, 'target'),
+    title: field(f, 'title'), details: field(f, 'details'), priority: field(f, 'priority'), targets: ids(f, 'target'),
     dueDay: optional(f, 'dueDay'), remindAt: optional(f, 'remindAt'), clients: clientsIn(f), fileIds: ids(f, 'fileIds'), voiceId: optional(f, 'voiceId'),
   });
   if (!p.success) return fail(p.error);

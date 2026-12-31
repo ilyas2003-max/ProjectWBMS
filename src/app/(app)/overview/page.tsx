@@ -8,7 +8,7 @@ import { DateRange } from '@/components/date-range.tsx';
 import { PageTitle } from '@/components/page-title.tsx';
 import { SlotGrid } from '@/components/slot-grid.tsx';
 import { getDb } from '@/db/index.ts';
-import { seesTeam } from '@/lib/roles.ts';
+import { seesTeam, sendsReports } from '@/lib/roles.ts';
 import { addDays, formatDay, isDay, localTime } from '@/lib/time.ts';
 import { formatMoney } from '@/lib/work.ts';
 import { formatRange, PRESETS, readFilter, type Preset } from '@/server/filter.ts';
@@ -32,6 +32,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/overvie
   const { days: rows, tasks, expenses } = data;
   const t = overview(data).totals;
   const me = data.people.find((p) => p.id === viewer.id);
+  /** The CEO sends no daily reports, so their page has no report counts or day list. */
+  const reports = sendsReports(viewer.role);
   const onDay = (day: string) => {
     const given = tasks.filter((x) => x.day === day);
     const e = expenses.filter((x) => x.day === day);
@@ -58,13 +60,13 @@ export default async function OverviewPage({ searchParams }: PageProps<'/overvie
           <DateRange from={from} to={to} max={today} />
         </Form>
       )}
-      <dl className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card name="Reports" value={t.onTime + t.late} note={`${t.onTime} on time · ${t.late} late · ${t.missed} missed`} color="text-blue-700" />
+      <dl className={`mb-6 grid grid-cols-2 gap-3 ${reports ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
+        {reports && <Card name="Reports" value={t.onTime + t.late} note={`${t.onTime} on time · ${t.late} late · ${t.missed} missed`} color="text-blue-700" />}
         <Card name="Tasks" value={`${t.done} / ${t.tasks}`} note="completed / assigned" color="text-green-700" />
         <Card name="Expense" value={formatMoney(t.spent)} note={t.noBill === 1 ? '1 bill missing' : `${t.noBill} bills missing`} />
         <Card name="Advance (income)" value={formatMoney(t.advance)} note="approved advances" color="text-green-700" />
       </dl>
-      <h2 className="section-title mb-2">Day wise <span className="font-normal text-gray-500">({rows.length})</span></h2>
+      {reports && <><h2 className="section-title mb-2">Day wise <span className="font-normal text-gray-500">({rows.length})</span></h2>
       {!rows.length && <p className="text-sm text-gray-600">Nothing to show for these dates.</p>}
       <ul className="card grid divide-y divide-gray-200 empty:hidden">
         {rows.map((r) => (
@@ -75,7 +77,7 @@ export default async function OverviewPage({ searchParams }: PageProps<'/overvie
               {onDay(r.day).noBill > 0 && <b className="text-red-600"> · {onDay(r.day).noBill} without a bill</b>}</p>
           </li>
         ))}
-      </ul>
+      </ul></>}
       <PinForm />
     </>
   );

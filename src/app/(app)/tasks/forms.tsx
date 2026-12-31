@@ -8,9 +8,11 @@ import { FilePicker, VoiceRecorder } from '@/components/files.tsx';
 import { PageTitle } from '@/components/page-title.tsx';
 import { FormError } from '@/components/form-bits.tsx';
 import { useSend } from '@/components/use-send.ts';
+import { ROLE_NAME, ROLES, type Role } from '@/lib/roles.ts';
 import { PRIORITIES, PRIORITY_NAME, splitTask, TASK_STATUS_NAME, TASK_STATUSES, type TaskStatus } from '@/lib/work.ts';
 
 type Named = { id: string; name: string };
+type Person = Named & { role: Role };
 const CIRCLE = { high: 'bg-red-600', medium: 'bg-blue-600', low: 'bg-gray-400' };
 
 const createFromText = (f: FormData) => {
@@ -21,8 +23,8 @@ const createFromText = (f: FormData) => {
 };
 
 /** children: the tasks this person gave to others, shown under the form. */
-export function NewTask({ people, departments, clients, voice, today, children }: {
-  people: Named[]; departments: Named[]; clients: Named[]; voice: boolean; today: string; children: React.ReactNode;
+export function NewTask({ people, departments, clients, voice, many, today, children }: {
+  people: Person[]; departments: Named[]; clients: Named[]; voice: boolean; many: boolean; today: string; children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -31,7 +33,7 @@ export function NewTask({ people, departments, clients, voice, today, children }
       {open && (
         <section className="card mb-5 p-4">
           <h2 className="mb-3 text-lg font-bold">Assign a New Task</h2>
-          <TaskForm {...{ people, departments, clients, voice, today }} />
+          <TaskForm {...{ people, departments, clients, voice, many, today }} />
           <hr className="my-4 border-gray-200" />
           <h2 className="section-title mb-2">Last Tasks</h2>
           {children}
@@ -41,7 +43,7 @@ export function NewTask({ people, departments, clients, voice, today, children }
   );
 }
 
-function TaskForm({ people, departments, clients, voice, today }: { people: Named[]; departments: Named[]; clients: Named[]; voice: boolean; today: string }) {
+function TaskForm({ people, departments, clients, voice, many, today }: { people: Person[]; departments: Named[]; clients: Named[]; voice: boolean; many: boolean; today: string }) {
   const [round, setRound] = useState(0);
   const [due, setDue] = useState(false);
   const { onSubmit, pending, error } = useSend();
@@ -59,11 +61,13 @@ function TaskForm({ people, departments, clients, voice, today }: { people: Name
         </fieldset>
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <select className="input hint w-auto min-w-0 flex-1" name="target" required defaultValue="" aria-label="Assign person"><option value="" disabled>Assign Person</option>
-          <option value="everyone">Everyone</option>
-          <optgroup label="Departments">{departments.map((d) => <option key={d.id} value={`department:${d.id}`}>{d.name}</option>)}</optgroup>
-          <optgroup label="People">{people.map((p) => <option key={p.id} value={`person:${p.id}`}>{p.name}</option>)}</optgroup>
-        </select>
+        {many ? <ManyTargets people={people} departments={departments} /> : (
+          <select className="input hint w-auto min-w-0 flex-1" name="target" required defaultValue="" aria-label="Assign person"><option value="" disabled>Assign Person</option>
+            <option value="everyone">Everyone</option>
+            <optgroup label="Departments">{departments.map((d) => <option key={d.id} value={`department:${d.id}`}>{d.name}</option>)}</optgroup>
+            <optgroup label="People">{people.map((p) => <option key={p.id} value={`person:${p.id}`}>{p.name}</option>)}</optgroup>
+          </select>
+        )}
         <span className="mx-1 h-9 w-px bg-gray-300" />
         <FilePicker name="fileIds" label="Attach a file" multiple iconOnly />
         <FilePicker name="fileIds" label="Attach photos from gallery" accept="image/*" multiple iconOnly Icon={ImageIcon} />
@@ -78,6 +82,49 @@ function TaskForm({ people, departments, clients, voice, today }: { people: Name
         : <p className="text-center"><button type="button" className="px-2 py-1 text-xs text-gray-500 underline" onClick={() => setDue(true)}>+ Due date</button></p>}
       <FormError text={error} />
     </form>
+  );
+}
+
+/** For the CEO and Admin: any mix of roles, departments and people, or everyone. A role stands for the people who have it now. */
+function ManyTargets({ people, departments }: { people: Person[]; departments: Named[] }) {
+  const [open, setOpen] = useState(false);
+  const [everyone, setEveryone] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const toggle = (v: string) => setChosen((c) => (c.includes(v) ? c.filter((x) => x !== v) : [...c, v]));
+  const roles = ROLES.filter((r) => people.some((p) => p.role === r));
+  const ofRole = (r: Role) => people.filter((p) => p.role === r).map((p) => `person:${p.id}`);
+  const hasRole = (r: Role) => ofRole(r).every((v) => chosen.includes(v));
+  const toggleRole = (r: Role) => {
+    const vs = ofRole(r);
+    setChosen((c) => (hasRole(r) ? c.filter((x) => !vs.includes(x)) : [...new Set([...c, ...vs])]));
+  };
+  const names = [...departments.filter((d) => chosen.includes(`department:${d.id}`)).map((d) => d.name),
+    ...people.filter((p) => chosen.includes(`person:${p.id}`)).map((p) => p.name)];
+  const sent = everyone ? ['everyone'] : chosen;
+  const row = 'flex items-center gap-2 py-1 text-sm';
+  const box = 'size-4 accent-black';
+  const head = 'pt-2 text-[11px] font-semibold tracking-wide text-gray-500 uppercase';
+  return (
+    <div className="relative min-w-0 flex-1">
+      {sent.map((v) => <input key={v} type="hidden" name="target" value={v} />)}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`input flex w-full items-center justify-between gap-1 text-left ${sent.length ? '' : 'text-gray-500'}`}>
+        <span className="truncate">{everyone ? 'Everyone' : names.length ? names.join(', ') : 'Assign People'}</span><ChevronDown className="size-4 shrink-0" aria-hidden />
+      </button>
+      {open && (
+        <div className="absolute inset-x-0 top-full z-10 mt-1 max-h-72 overflow-y-auto rounded-xl border border-gray-200 bg-white px-3 py-1.5 shadow-lg sm:min-w-64">
+          <label className={row}><input type="checkbox" className={box} checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />Everyone</label>
+          <fieldset disabled={everyone} className="disabled:opacity-50">
+            {roles.length > 0 && <><legend className="sr-only">Roles, departments and people</legend><p className={head}>Roles</p>
+              {roles.map((r) => <label key={r} className={row}><input type="checkbox" className={box} checked={hasRole(r)} onChange={() => toggleRole(r)} />All {ROLE_NAME[r]}</label>)}</>}
+            {departments.length > 0 && <p className={head}>Departments</p>}
+            {departments.map((d) => <label key={d.id} className={row}><input type="checkbox" className={box} checked={chosen.includes(`department:${d.id}`)} onChange={() => toggle(`department:${d.id}`)} />{d.name}</label>)}
+            <p className={head}>People</p>
+            {people.map((p) => <label key={p.id} className={row}><input type="checkbox" className={box} checked={chosen.includes(`person:${p.id}`)} onChange={() => toggle(`person:${p.id}`)} />{p.name} <span className="text-xs text-gray-400">{ROLE_NAME[p.role]}</span></label>)}
+          </fieldset>
+          <button type="button" className="btn my-1.5 w-full py-1.5 text-sm" onClick={() => setOpen(false)}>Done</button>
+        </div>
+      )}
+    </div>
   );
 }
 

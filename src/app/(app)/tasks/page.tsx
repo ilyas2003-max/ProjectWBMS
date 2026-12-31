@@ -3,7 +3,7 @@ import { asc, eq } from 'drizzle-orm';
 import Link from 'next/link';
 import { getDb } from '@/db/index.ts';
 import { staff } from '@/db/schema.ts';
-import { canRecordVoice } from '@/lib/roles.ts';
+import { assignsMany, canRecordVoice } from '@/lib/roles.ts';
 import { formatDay, formatTime, localTime } from '@/lib/time.ts';
 import { FileLinks } from '@/components/file-links.tsx';
 import { PRIORITY_NAME } from '@/lib/work.ts';
@@ -26,13 +26,13 @@ export default async function TasksPage({ searchParams }: PageProps<'/tasks'>) {
   const { day: today } = localTime(now);
   const [list, given, people, departments, clients] = await Promise.all([
     listTasks(db, viewer, tab, now), listTasks(db, viewer, 'given', now),
-    db.select({ id: staff.id, name: staff.name }).from(staff).where(eq(staff.active, true)).orderBy(asc(staff.name)),
+    db.select({ id: staff.id, name: staff.name, role: staff.role }).from(staff).where(eq(staff.active, true)).orderBy(asc(staff.name)),
     listDepartments(db), listClients(db),
   ]);
   const others = people.filter((p) => p.id !== viewer.id);
   return (
     <>
-      <NewTask people={people} departments={departments} clients={clients} voice={canRecordVoice(viewer.role)} today={today}>
+      <NewTask people={people} departments={departments} clients={clients} voice={canRecordVoice(viewer.role)} many={assignsMany(viewer.role)} today={today}>
         {given.length ? <TaskList list={given} today={today} people={others} /> : <p className="py-3 text-sm text-gray-500">No tasks assigned yet.</p>}
       </NewTask>
       <nav aria-label="Task lists" className="mb-3 flex border-b border-gray-200">

@@ -21,6 +21,8 @@ export type Cell = string | number;
 export type Table = {
   name: string; columns: { name: string; money?: boolean }[];
   rows: { cells: Cell[]; day?: { staffId: string; day: string }; alert?: boolean }[];
+  /** On screen and in print the rows sit under a heading for each value of the first column, which is left out of the rows. Excel keeps the column. */
+  group?: boolean;
 };
 
 export const peopleInScope = (db: Db, viewer: Viewer) =>
@@ -105,7 +107,7 @@ export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
       }];
     case 'reports':
       return [{
-        name: 'Daily Reports', columns: cols('Date', 'Staff', 'Morning', 'Afternoon', 'Closing', 'Tasks done', 'Expense ₹'),
+        name: 'Daily Reports', group: true, columns: cols('Date', 'Staff', 'Morning', 'Afternoon', 'Closing', 'Tasks done', 'Expense ₹'),
         rows: days.map((d) => ({
           day: { staffId: d.staff.id, day: d.day }, alert: d.reports.some((r) => r.flag),
           cells: [

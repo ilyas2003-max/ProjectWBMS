@@ -4,14 +4,17 @@ import { X } from 'lucide-react';
 import { useState } from 'react';
 import type { Client, ClientChoice } from '@/server/clients.ts';
 
-/** Picks known clients or names a new one. Fills the hidden fields clientIds and newClient, or tells onChange. */
+/** Picks known clients or adds a new one with its phone number. Fills the fields clientIds, newClient and newClientPhone, or tells onChange. */
 export function ClientPicker({ clients, multiple = false, initial = [], onChange, label = 'Client', note = '(optional)', empty = 'Select client' }: {
   clients: Client[]; multiple?: boolean; initial?: string[]; onChange?: (c: ClientChoice) => void; label?: string; note?: string; empty?: string;
 }) {
   const [ids, setIds] = useState(initial);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
-  const set = (nextIds: string[], name: string) => { setIds(nextIds); setNewName(name); onChange?.({ ids: nextIds, newName: name }); };
+  const [newPhone, setNewPhone] = useState('');
+  const set = (nextIds: string[], name: string, phone = newPhone) => {
+    setIds(nextIds); setNewName(name); setNewPhone(phone); onChange?.({ ids: nextIds, newName: name, newPhone: phone });
+  };
   const pick = (v: string) => {
     if (v === 'new') { setAdding(true); if (!multiple) set([], newName); return; }
     if (!multiple) { setAdding(false); set(v ? [v] : [], ''); } else if (v) set([...ids, v], newName);
@@ -36,7 +39,13 @@ export function ClientPicker({ clients, multiple = false, initial = [], onChange
           })}
         </ul>
       )}
-      {adding && <input className="input mt-2" name="newClient" aria-label="New client name" placeholder="New client name" maxLength={100} value={newName} onChange={(e) => set(ids, e.target.value)} />}
+      {adding && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <input className="input" name="newClient" aria-label="New client name" placeholder="New client name" maxLength={100} value={newName} onChange={(e) => set(ids, e.target.value)} />
+          <input className="input" name="newClientPhone" type="tel" inputMode="tel" autoComplete="off" aria-label="New client phone number" placeholder="Phone number" maxLength={20}
+            pattern="[+\d\s\-]{10,20}" title="10-digit phone number" value={newPhone} onChange={(e) => set(ids, newName, e.target.value)} />
+        </div>
+      )}
     </div>
   );
 }

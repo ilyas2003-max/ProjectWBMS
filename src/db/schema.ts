@@ -112,6 +112,8 @@ export const settings = sqliteTable('settings', {
 export const clients = sqliteTable('clients', {
   id: newId(),
   name: text('name').notNull().unique(),
+  /** 10 digits. Clients added before phone numbers were asked for have none. */
+  phone: text('phone').unique(),
   createdAt: at('created_at').notNull().$defaultFn(() => new Date()),
 });
 
@@ -126,7 +128,8 @@ export const files = sqliteTable('files', {
   createdAt: at('created_at').notNull(),
 }, (t) => [index('files_ref').on(t.kind, t.refId)]);
 
-/** Exactly one target: a person, a department or everyone. A department's task has one shared status. */
+/** Its targets: everyone, or any mix of people and departments. One task has one shared status, whoever it went to.
+ * assignee_id and department_id are from when a task had one target; the lists hold those too, and only the lists are read. */
 export const tasks = sqliteTable('tasks', {
   id: newId(),
   title: text('title').notNull(),
@@ -139,6 +142,8 @@ export const tasks = sqliteTable('tasks', {
   assigneeId: text('assignee_id').references(() => staff.id),
   departmentId: text('department_id').references(() => departments.id),
   everyone: flag('everyone').notNull().default(false),
+  assigneeIds: idList('assignee_ids').notNull().default([]),
+  departmentIds: idList('department_ids').notNull().default([]),
   clientIds: idList('client_ids').notNull().$defaultFn(() => []),
   createdBy: text('created_by').notNull().references(() => staff.id),
   createdAt: at('created_at').notNull(),
