@@ -6,7 +6,7 @@ import { formatMoney } from '@/lib/work.ts';
 import type { Cell, Table } from '@/server/summary.ts';
 
 /** On phones each row becomes a block (`stack` in globals.css). The roles keep it a table for screen readers. dayLink: where a row's day popup opens. Left out on the print page. */
-export function DataTable({ table, dayLink, mayDelete = false }: { table: Table; mayDelete?: boolean; dayLink?: (d: { staffId: string; day: string }) => string }) {
+export function DataTable({ table, dayLink, clientLink, mayDelete = false }: { table: Table; /** Where a client's popup opens. */ clientLink?: (id: string) => string; mayDelete?: boolean; dayLink?: (d: { staffId: string; day: string }) => string }) {
   if (!table.rows.length) return <p className="card px-3 py-8 text-center text-sm text-gray-600">Nothing to show for this filter.</p>;
   /** Grouped tables show the first column as a heading above its rows instead. */
   const skip = table.group ? 1 : 0;
@@ -42,9 +42,10 @@ export function DataTable({ table, dayLink, mayDelete = false }: { table: Table;
                 <tr role="row" className={r.alert ? 'bg-red-50' : ''}>
                   {r.cells.slice(skip).map((c, j) => {
                     const text = columns[j].money ? formatMoney(Math.round(Number(c) * 100)) : c;
+                    const href = j !== 0 ? undefined : r.day ? dayLink?.(r.day) : r.record?.kind === 'client' ? clientLink?.(r.record.id) : undefined;
                     return (
                       <td key={j} role="cell" data-name={columns[j].name} className={`px-3 py-2.5 align-top ${right[j] ? 'text-right tabular-nums' : ''} ${String(text).length > 40 ? 'wide min-w-56 break-words print:min-w-0' : 'whitespace-nowrap print:whitespace-normal'}`}>
-                        {j === 0 && r.day && dayLink ? <Link scroll={false} className="tap font-semibold underline" href={dayLink(r.day)}>{text}</Link> : text}
+                        {href ? <Link scroll={false} prefetch={false} className="tap font-semibold underline" href={href}>{text}</Link> : text}
                       </td>
                     );
                   })}

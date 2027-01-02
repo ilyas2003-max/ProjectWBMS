@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { AutoForm } from '@/components/auto-form.tsx';
+import { ClientDetail } from '@/components/client-detail.tsx';
 import { ClientUpload } from '@/components/client-upload.tsx';
 import { DateChips } from '@/components/date-chips.tsx';
 import { DailyReportsList } from '@/components/daily-reports-list.tsx';
@@ -17,6 +18,7 @@ import { ReportTabs } from '@/components/report-tabs.tsx';
 import { getDb } from '@/db/index.ts';
 import { deletesAnything, seesEveryone, seesMoney, seesTeam } from '@/lib/roles.ts';
 import { isDay, localTime } from '@/lib/time.ts';
+import { findClient } from '@/server/clients.ts';
 import { filterQuery, formatRange, MAX_DAYS, readFilter, type Preset } from '@/server/filter.ts';
 import { listDepartments } from '@/server/people.ts';
 import { mayOpen } from '@/server/reports.ts';
@@ -40,6 +42,8 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
   ]);
   const openStaff = z.uuid().safeParse(q.open).data;
   const open = openStaff && isDay(q.day) && await mayOpen(db, viewer, openStaff) ? { staffId: openStaff, day: q.day } : null;
+  const clientId = f.tab === 'clients' ? z.uuid().safeParse(q.client).data : undefined;
+  const client = clientId && !open ? await findClient(db, clientId) : null;
   const query = filterQuery(f);
   const tables = f.tab === 'overview' ? [] : tablesFor(data, f.tab, clients);
   const range = (preset: Preset) => `/reports?${filterQuery(f, { range: preset, ...(preset === 'custom' ? { from: f.from, to: f.to } : {}) })}`;
@@ -73,11 +77,12 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
                 {i === 0 && <p className="flex gap-2"><a className="chip font-semibold text-black" href={`/reports/export?${query}`}><Download className="size-3.5" aria-hidden />Excel</a><a className="chip font-semibold text-black" href={`/print?${query}`} target="_blank">PDF</a></p>}
               </div>
               {f.tab === 'reports' ? <DailyReportsList data={data} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />
-                : <DataTable table={t} mayDelete={deletesAnything(viewer.role)} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />}
+                : <DataTable table={t} clientLink={(id) => `/reports?${filterQuery(f, { client: id })}`} mayDelete={deletesAnything(viewer.role)} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />}
             </section>
           ))}
         </div>
       )}
+      {client && <Popup key={client.id} back={`/reports?${query}`} label="Client details"><ClientDetail client={client} data={data} range={formatRange(f)} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} /></Popup>}
       {open && <Popup key={`${open.staffId} ${open.day}`} back={`/reports?${query}`} label="Day detail"><DayDetail viewer={viewer} {...open} /></Popup>}
     </>
   );

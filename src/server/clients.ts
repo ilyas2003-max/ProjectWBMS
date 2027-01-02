@@ -13,6 +13,9 @@ export const NO_CLIENTS: ClientChoice = { ids: [], newName: '' };
 export const listClients = (db: Db): Promise<Client[]> =>
   db.select({ id: clients.id, name: clients.name }).from(clients).orderBy(asc(clients.name));
 
+export type ClientInfo = typeof clients.$inferSelect;
+export const findClient = async (db: Db, id: string): Promise<ClientInfo | null> => (await db.select().from(clients).where(eq(clients.id, id)))[0] ?? null;
+
 /** The ids of the chosen clients. A new client needs a phone number, and neither its name nor its number may be on the list already. */
 export async function resolveClients(db: Db, c: ClientChoice): Promise<string[] | Fail> {
   const ids = c.ids.length ? (await db.select({ id: clients.id }).from(clients).where(oneOf(clients.id, c.ids))).map((x) => x.id) : [];
