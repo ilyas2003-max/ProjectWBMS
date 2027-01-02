@@ -3,7 +3,8 @@ import { readSheet } from 'read-excel-file/universal-single-thread';
 import writeXlsxFile from 'write-excel-file/node';
 import { openLocal } from '../src/db/local.ts';
 import { clients } from '../src/db/schema.ts';
-import { readClientSheet } from '../src/lib/client-sheet.ts';
+import { splitPhone, worldPhone } from '../src/lib/countries.ts';
+import { readClientSheet, sheetPhone } from '../src/lib/client-sheet.ts';
 import type { Role, Viewer } from '../src/lib/roles.ts';
 import { importClients } from '../src/server/clients.ts';
 import { clientTemplate } from '../src/server/excel.ts';
@@ -17,6 +18,20 @@ beforeAll(async () => {
 afterAll(() => conn.close());
 
 const open = async (buffer: Buffer) => readClientSheet(await readSheet(new Blob([new Uint8Array(buffer)])));
+
+describe('country codes', () => {
+  it('finds the country of a number from Excel', () => {
+    const at = (v: string) => { const { country, rest } = splitPhone(sheetPhone(v)); return `${country} ${rest}`; };
+    expect(['9876543210', '919876543210', '+91 98765 43210', '09876543210', '+971 50 123 4567', '971501234567', '00971501234567', '+9710501234567', '96551234567', '447911123456', '12025550123', '+39 06 1234567'].map(at)).toEqual([
+      'India 9876543210', 'India 9876543210', 'India 9876543210', 'India 9876543210', 'United Arab Emirates 501234567', 'United Arab Emirates 501234567', 'United Arab Emirates 501234567',
+      'United Arab Emirates 501234567', 'Kuwait 51234567', 'United Kingdom 7911123456', 'United States 2025550123', 'Italy 061234567']);
+    expect(['98765432101', '12345', 'abc'].map(at)).toEqual([' 98765432101', ' 12345', ' abc']); // mistyped: not guessed
+  });
+  it('reads a country column of its own', () => {
+    const r = readClientSheet([['Name', 'Country code', 'Phone'], ['A', '+971', 501234567], ['B', 'UAE', '0501234567'], ['C', 'Qatar', 97433123456], ['D', 91, 9876543210], ['E', null, '9876543211'], ['F', 971, '+966501234567']]);
+    expect(r.ok && r.rows.map((x) => worldPhone(sheetPhone(x.phone)))).toEqual(['+971501234567', '+971501234567', '+97433123456', '9876543210', '9876543211', '+966501234567']);
+  });
+});
 
 describe('client list from Excel', () => {
   it('reads a real Excel file, with a title, other columns and numbers as numbers', async () => {

@@ -2,7 +2,8 @@
 
 import { X } from 'lucide-react';
 import { useState } from 'react';
-import { codeOf, COMMON_COUNTRIES, OTHER_COUNTRIES } from '@/lib/countries.ts';
+import { CountrySelect } from './country-select.tsx';
+import { codeOf } from '@/lib/countries.ts';
 import type { Client, ClientChoice } from '@/server/clients.ts';
 
 /** Picks known clients or adds a new one with its phone number. Fills the fields clientIds, newClient and newClientPhone, or tells onChange. */
@@ -49,17 +50,7 @@ export function ClientPicker({ clients, multiple = false, initial = [], onChange
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <input className="input" name="newClient" aria-label="New client name" placeholder="New client name" maxLength={100} value={newName} onChange={(e) => set(ids, e.target.value)} />
           <div className="flex gap-2">
-            <div className="relative w-24 shrink-0">
-              {/* The list shows country names; the closed field has room only for the code, which is laid over it. */}
-              <select className="input text-transparent" aria-label="Country code" value={country} onChange={(e) => set(ids, newName, number, e.target.value)}>
-                {[COMMON_COUNTRIES, OTHER_COUNTRIES].map((list, i) => (
-                  <optgroup key={i} label={i ? 'All countries' : 'Common'} className="text-black">
-                    {list.map((c) => <option key={c.name} value={c.name} className="text-black">{c.name} (+{c.code})</option>)}
-                  </optgroup>
-                ))}
-              </select>
-              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-base sm:text-sm" aria-hidden>+{code}</span>
-            </div>
+            <CountrySelect value={country} onChange={(c) => set(ids, newName, number, c)} />
             <input className="input min-w-0" type="tel" inputMode="tel" autoComplete="off" aria-label="New client phone number" placeholder="Phone number" maxLength={20}
               pattern={code === '91' ? '[+\\d\\s\\-]{10,20}' : '[+\\d\\s\\-]{5,20}'} title={code === '91' ? '10-digit phone number' : 'Phone number without the country code'}
               value={number} onChange={(e) => set(ids, newName, e.target.value)} />

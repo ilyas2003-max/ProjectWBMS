@@ -37,3 +37,23 @@ export function worldPhone(v: string): string | null {
   if (code === '91') return /^\d{10}$/.test(rest) ? rest : null;
   return rest.length >= (code.length === 4 ? 7 : code === '1' ? 10 : 5) && code.length + rest.length <= 15 ? `+${code}${rest}` : null;
 }
+
+/** Where countries share a code, the one it most likely is. */
+const MAIN: Record<string, string> = { 1: 'United States', 7: 'Russia' };
+/** "+971 50 123 4567" -> United Arab Emirates and 501234567. A number without a + that can be Indian is Indian; otherwise the country is ''. */
+export function splitPhone(v: string): { country: string; rest: string } {
+  const own = worldPhone(v);
+  if (own && !own.startsWith('+')) return { country: 'India', rest: own };
+  if (!v.trim().startsWith('+')) return { country: '', rest: v.trim() };
+  const digits = (own ?? v).replace(/\D/g, '');
+  const found = COUNTRIES.filter((c) => digits.startsWith(c.code)).sort((a, b) => b.code.length - a.code.length)[0];
+  return found ? { country: MAIN[found.code] ?? found.name, rest: digits.slice(found.code.length) } : { country: '', rest: v.trim() };
+}
+
+const SHORT: Record<string, string> = { uae: '971', ksa: '966', uk: '44', usa: '1', us: '1' };
+/** "+971", "971", "UAE" or "United Arab Emirates" -> "971". '' when it is no country. */
+export function readCountry(v: string): string {
+  const t = v.trim().toLowerCase();
+  const code = t.replace(/^(\+|00)/, '').replace(/[\s-]/g, '');
+  return COUNTRIES.find((c) => c.code === code || c.name.toLowerCase() === t)?.code ?? SHORT[t.replace(/\./g, '')] ?? '';
+}

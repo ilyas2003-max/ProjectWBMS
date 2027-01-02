@@ -10,13 +10,11 @@ import { PageTitle } from '@/components/page-title.tsx';
 import { OnlineDot } from '@/components/online-dot.tsx';
 import { HeadBadge } from '@/components/department.tsx';
 import { onlineNow } from '@/server/activity.ts';
-import { listClients } from '@/server/clients.ts';
 import { byDepartment, departmentHeads, headNames, listDepartments, listPeople, mayManageCeo } from '@/server/people.ts';
 import { getSettings, loadDays } from '@/server/reports.ts';
 import { SLOT_NAME } from '@/lib/rules.ts';
 import { formatTime, localTime } from '@/lib/time.ts';
 import { requireViewer } from '@/server/session.ts';
-import { ClientUpload } from './client-upload.tsx';
 import { DepartmentForm, PersonForm, TimesForm } from './forms.tsx';
 
 export const metadata: Metadata = { title: 'Staff' };
@@ -34,7 +32,6 @@ export default async function StaffPage({ searchParams }: PageProps<'/staff'>) {
   const sentToday = new Map(days.map((d) => [d.staff.id, d.reports.filter((r) => r.submittedAt)]));
   const mayDelete = deletesStaff(viewer.role);
   const all = deletesAnything(viewer.role);
-  const clients = await listClients(db);
   const shown = people.filter((p) => found(search, [p.name, p.phone, ROLE_NAME[p.role], p.designation, p.department, p.active ? null : 'Switched off']));
   const isHead = (p: { id: string; departmentId: string | null }) => heads.get(p.departmentId ?? '')?.some((h) => h.id === p.id);
   return (
@@ -50,12 +47,6 @@ export default async function StaffPage({ searchParams }: PageProps<'/staff'>) {
                 {all && <span className="block"><DeleteButton kind="department" id={d.id} name={d.name} /></span>}</span></li>
           ))}</ul>
           <p className="mt-1 text-xs text-gray-600">The Head of Department is the person with the role Manager in that department.</p><DepartmentForm /></div></details>
-        <details className="fold"><summary className="text-sm font-semibold"><span className="flex-1">Clients ({clients.length})</span></summary><div className="px-3 pb-3">
-          <ClientUpload />
-          {!clients.length && <p className="mt-2 text-sm text-gray-700">None yet.</p>}
-          <ul className="mt-2 divide-y divide-gray-100 text-sm">{clients.map((c) => (
-            <li key={c.id} className="flex justify-between gap-3 py-2"><span className="min-w-0 wrap-anywhere">{c.name}</span>{all && <DeleteButton kind="client" id={c.id} name={c.name} />}</li>
-          ))}</ul></div></details>
         <details className="fold"><summary className="text-sm font-semibold"><span className="flex-1">Report times</span></summary><div className="px-3 pb-3"><TimesForm times={times} /></div></details>
       </div>
       <h2 className="section-title mt-6 mb-3">{search ? `${shown.length} of ${people.length}` : people.length} accounts{online && <span className="font-normal text-gray-600"> · {online.size} online</span>}</h2>

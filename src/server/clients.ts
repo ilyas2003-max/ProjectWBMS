@@ -32,7 +32,8 @@ export async function resolveClients(db: Db, c: ClientChoice): Promise<string[] 
   return [...new Set(ids)];
 }
 
-export type SkippedRow = { row: number; name: string; reason: string };
+/** wrongPhone: the number, when another country code may make it correct. */
+export type SkippedRow = { row: number; name: string; reason: string; wrongPhone?: string };
 export type ImportResult = { ok: true; added: { row: number; name: string; phone: string }[]; skipped: SkippedRow[] } | Fail;
 
 /** Many clients from an Excel file, by the rules for a single one. Lines that cannot be added are left out and explained. save: false only checks. */
@@ -49,9 +50,9 @@ export async function importClients(db: Db, viewer: Viewer, rows: SheetRow[], sa
     const reason = !name ? 'no name'
       : name.length > MAX_CLIENT_NAME ? `name is longer than ${MAX_CLIENT_NAME} letters`
       : !r.phone.trim() ? 'no phone number'
-      : !phone ? `phone number ${r.phone} is not correct (10 digits, or + and the country code)`
+      : !phone ? `phone number ${r.phone} is not correct. Check its country code`
       : names.get(name.toLowerCase()) ?? phones.get(phone);
-    if (reason || !phone) { skipped.push({ row: r.row, name, reason: reason ?? '' }); continue; }
+    if (reason || !phone) { skipped.push({ row: r.row, name, reason: reason ?? '', ...(name && r.phone.trim() && !phone ? { wrongPhone: sheetPhone(r.phone) } : {}) }); continue; }
     names.set(name.toLowerCase(), `same name as row ${r.row}`);
     phones.set(phone, `same phone number as row ${r.row}`);
     added.push({ row: r.row, name, phone });
