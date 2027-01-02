@@ -3,7 +3,6 @@ import { oneOf, type Db } from '../db/client.ts';
 import { clients } from '../db/schema.ts';
 import { MAX_CLIENT_NAME, sheetPhone, type SheetRow } from '../lib/client-sheet.ts';
 import { worldPhone } from '../lib/countries.ts';
-import { managesStaff, type Viewer } from '../lib/roles.ts';
 import type { Fail } from './reports.ts';
 
 export type Client = { id: string; name: string };
@@ -37,8 +36,7 @@ export type SkippedRow = { row: number; name: string; reason: string; wrongPhone
 export type ImportResult = { ok: true; added: { row: number; name: string; phone: string }[]; skipped: SkippedRow[] } | Fail;
 
 /** Many clients from an Excel file, by the rules for a single one. Lines that cannot be added are left out and explained. save: false only checks. */
-export async function importClients(db: Db, viewer: Viewer, rows: SheetRow[], save: boolean): Promise<ImportResult> {
-  if (!managesStaff(viewer.role)) return { ok: false, error: 'Only the CEO, COO and Admin can upload a client list.' };
+export async function importClients(db: Db, rows: SheetRow[], save: boolean): Promise<ImportResult> {
   const saved = await db.select({ name: clients.name, phone: clients.phone }).from(clients);
   const names = new Map<string, string>(saved.map((c) => [c.name.toLowerCase(), 'already a client']));
   const phones = new Map<string, string>(saved.flatMap((c) => (c.phone ? [[c.phone, `phone number already saved for ${c.name}`] as const] : [])));

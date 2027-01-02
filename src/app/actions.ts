@@ -249,12 +249,12 @@ export async function decideAdvanceAction(id: string, approve: boolean): Promise
 
 /** save: false only says what would be added. */
 export async function importClientsAction(rows: unknown, save: boolean): Promise<ImportResult> {
-  const viewer = await requireViewer();
+  await requireViewer(); // like a single new client, anyone signed in may add them
   const p = z.object({
     rows: z.array(z.object({ row: z.number().int(), name: z.string().max(1000), phone: z.string().max(1000) })).min(1).max(MAX_CLIENT_ROWS), save: z.boolean(),
   }).safeParse({ rows, save });
   if (!p.success) return fail(p.error);
-  const r = await importClients(await getDb(), viewer, p.data.rows, p.data.save);
+  const r = await importClients(await getDb(), p.data.rows, p.data.save);
   return p.data.save ? done(r) : r;
 }
 

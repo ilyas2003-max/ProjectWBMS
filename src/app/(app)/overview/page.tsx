@@ -3,6 +3,7 @@ import Form from 'next/form';
 import { redirect } from 'next/navigation';
 import { Department } from '@/components/department.tsx';
 import { Card } from '@/components/overview-report.tsx';
+import { ClientsCard } from '@/components/clients-card.tsx';
 import { DateChips } from '@/components/date-chips.tsx';
 import { DateRange } from '@/components/date-range.tsx';
 import { PageTitle } from '@/components/page-title.tsx';
@@ -28,7 +29,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/overvie
   const wanted = isDay(q.from) && q.from <= to ? q.from : `${to.slice(0, 7)}-01`;
   const oldest = addDays(to, -365);
   const from = wanted < oldest ? oldest : wanted;
-  const data = await loadReport(await getDb(), viewer, { from, to, staffId: viewer.id }, now);
+  const db = await getDb();
+  const data = await loadReport(db, viewer, { from, to, staffId: viewer.id }, now);
   const { days: rows, tasks, expenses } = data;
   const t = overview(data).totals;
   const me = data.people.find((p) => p.id === viewer.id);
@@ -66,6 +68,8 @@ export default async function OverviewPage({ searchParams }: PageProps<'/overvie
         <Card name="Expense" value={formatMoney(t.spent)} note={t.noBill === 1 ? '1 bill missing' : `${t.noBill} bills missing`} />
         <Card name="Advance (income)" value={formatMoney(t.advance)} note="approved advances" color="text-green-700" />
       </dl>
+      {/* The others have it on the Clients tab of their Overview. */}
+      {!seesTeam(viewer.role) && <section className="mb-6"><h2 className="section-title mb-2">Clients</h2><ClientsCard db={db} viewer={viewer} /></section>}
       {reports && <><h2 className="section-title mb-2">Day wise <span className="font-normal text-gray-500">({rows.length})</span></h2>
       {!rows.length && <p className="text-sm text-gray-600">Nothing to show for these dates.</p>}
       <ul className="card grid divide-y divide-gray-200 empty:hidden">

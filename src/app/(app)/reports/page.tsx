@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { AutoForm } from '@/components/auto-form.tsx';
+import { ClientsCard } from '@/components/clients-card.tsx';
 import { DateChips } from '@/components/date-chips.tsx';
 import { DailyReportsList } from '@/components/daily-reports-list.tsx';
-import { DeleteButton } from '@/components/delete-button.tsx';
 import { DataTable } from '@/components/data-table.tsx';
 import { DayDetail } from '@/components/day-detail.tsx';
 import { OverviewReport } from '@/components/overview-report.tsx';
@@ -15,15 +15,13 @@ import { PageTitle } from '@/components/page-title.tsx';
 import { Popup } from '@/components/popup.tsx';
 import { ReportTabs } from '@/components/report-tabs.tsx';
 import { getDb } from '@/db/index.ts';
-import { deletesAnything, managesStaff, seesEveryone, seesMoney, seesTeam } from '@/lib/roles.ts';
+import { deletesAnything, seesEveryone, seesMoney, seesTeam } from '@/lib/roles.ts';
 import { isDay, localTime } from '@/lib/time.ts';
-import { listClients } from '@/server/clients.ts';
 import { filterQuery, formatRange, MAX_DAYS, readFilter, type Preset } from '@/server/filter.ts';
 import { listDepartments } from '@/server/people.ts';
 import { mayOpen } from '@/server/reports.ts';
 import { requireViewer } from '@/server/session.ts';
 import { loadReport, overview, peopleInScope, tablesFor } from '@/server/summary.ts';
-import { ClientUpload } from './client-upload.tsx';
 
 export const metadata: Metadata = { title: 'Reports' };
 
@@ -37,9 +35,8 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
   const f = readFilter(q, today);
   const money = seesMoney(viewer.role);
   if (f.tab === 'expenses' && !money) redirect(`/reports?${filterQuery({ ...f, tab: 'overview' })}`);
-  const [data, people, departments, clients] = await Promise.all([
+  const [data, people, departments] = await Promise.all([
     loadReport(db, viewer, f, now), peopleInScope(db, viewer), listDepartments(db),
-    f.tab === 'clients' && managesStaff(viewer.role) ? listClients(db) : null,
   ]);
   const openStaff = z.uuid().safeParse(q.open).data;
   const open = openStaff && isDay(q.day) && await mayOpen(db, viewer, openStaff) ? { staffId: openStaff, day: q.day } : null;
@@ -68,16 +65,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
           staffLink={(id) => `/reports/staff/${id}?${filterQuery({ ...f, staffId: undefined, departmentId: undefined })}`} />
       ) : (
         <div className="space-y-6">
-          {clients && (
-            <div className="card divide-y divide-gray-200 overflow-hidden">
-              <ClientUpload />
-              <details className="fold"><summary className="text-sm font-semibold"><span className="flex-1">All clients ({clients.length})</span></summary><div className="px-3 pb-3">
-                {!clients.length && <p className="text-sm text-gray-700">None yet.</p>}
-                <ul className="divide-y divide-gray-100 text-sm">{clients.map((c) => (
-                  <li key={c.id} className="flex justify-between gap-3 py-2"><span className="min-w-0 wrap-anywhere">{c.name}</span>{deletesAnything(viewer.role) && <DeleteButton kind="client" id={c.id} name={c.name} />}</li>
-                ))}</ul></div></details>
-            </div>
-          )}
+          {f.tab === 'clients' && <ClientsCard db={db} viewer={viewer} />}
           {tables.map((t, i) => (
             <section key={t.name}>
               <div className="mb-2 flex items-center justify-between gap-2">

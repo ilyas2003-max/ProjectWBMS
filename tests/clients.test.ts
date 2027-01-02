@@ -5,11 +5,9 @@ import { openLocal } from '../src/db/local.ts';
 import { clients } from '../src/db/schema.ts';
 import { splitPhone, worldPhone } from '../src/lib/countries.ts';
 import { readClientSheet, sheetPhone } from '../src/lib/client-sheet.ts';
-import type { Role, Viewer } from '../src/lib/roles.ts';
 import { importClients } from '../src/server/clients.ts';
 import { clientTemplate } from '../src/server/excel.ts';
 
-const as = (role: Role): Viewer => ({ id: 'x', name: 'X', role, departmentId: null });
 const conn = openLocal(null);
 beforeAll(async () => {
   await conn.migrate();
@@ -54,21 +52,18 @@ describe('client list from Excel', () => {
       ['', '9876500004'], ['No Phone', ''], ['Short', '12345'], ['ASHA stores', '9876500005'], ['Twin', '09876543210'],
     ].map(([name, phone], i) => ({ row: i + 2, name, phone }));
     const before = await conn.db.$count(clients);
-    const check = await importClients(conn.db, as('admin'), rows, false);
+    const check = await importClients(conn.db, rows, false);
     expect(await conn.db.$count(clients)).toBe(before);
     if (!check.ok) throw new Error(check.error);
     expect(check.added).toEqual([{ row: 2, name: 'Asha Stores', phone: '9876543210' }, { row: 3, name: 'Gulf', phone: '+971501234567' }]);
     expect(check.skipped.map((s) => s.reason)).toEqual(['already a client', 'phone number already saved for Nasar', 'already a client', 'no name', 'no phone number',
       expect.stringContaining('12345 is not correct'), 'same name as row 2', 'same phone number as row 2']);
-    expect(await importClients(conn.db, as('admin'), rows, true)).toEqual(check);
+    expect(await importClients(conn.db, rows, true)).toEqual(check);
     expect(await conn.db.$count(clients)).toBe(before + 2);
-    expect(await importClients(conn.db, as('ceo'), rows, true)).toMatchObject({ ok: true, added: [] });
+    expect(await importClients(conn.db, rows, true)).toMatchObject({ ok: true, added: [] });
   });
   it('adds 2000 at once', async () => {
     const rows = Array.from({ length: 2000 }, (_, i) => ({ row: i + 2, name: `Bulk ${i}`, phone: String(7000000000 + i) }));
-    expect(await importClients(conn.db, as('coo'), rows, true)).toMatchObject({ ok: true, skipped: [], added: { length: 2000 } });
-  });
-  it('is only for the CEO, COO and Admin', async () => {
-    for (const r of ['finance', 'manager', 'sales', 'staff'] as const) expect(await importClients(conn.db, as(r), [{ row: 2, name: 'No', phone: '9876511111' }], true)).toMatchObject({ ok: false });
+    expect(await importClients(conn.db, rows, true)).toMatchObject({ ok: true, skipped: [], added: { length: 2000 } });
   });
 });
