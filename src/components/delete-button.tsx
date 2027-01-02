@@ -9,7 +9,7 @@ const TEXT = {
   person: ['Delete the account of', 'The account and its login history are deleted for good. An account that already has records cannot be deleted.'],
   personAll: ['Delete the account of', 'Everything this person sent is deleted too: reports, expenses, advances, messages and photos, and the tasks they gave to others or that were only for them. This cannot be undone. To keep the records, untick "Can log in" instead.'],
   department: ['Delete the department', 'It disappears from every list, and the people in it stay without a department. Older tasks still show its name.'],
-  report: ['Delete', 'The report, its note and its photos are deleted for good, and the attendance of that day is worked out again.'],
+  report: ['Delete', 'The report, its note, photos and files are deleted for good, and the attendance of that day is worked out again.'],
   task: ['Delete the task', 'The task, its notes and its files are deleted for good, for everyone.'],
   note: ['Delete the message', 'It is deleted for good, with its files.'],
   expense: ['Delete the expense', 'It is deleted for good, with its bill and photos.'],

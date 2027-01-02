@@ -30,7 +30,7 @@ export type ReportInput = {
   location?: Point & { accuracyM?: number };
   /** Left out: the saved clients stay. */
   clients?: ClientChoice;
-  /** Added to the photos already there. */
+  /** Photos and other files, added to the ones already there. */
   photoIds?: string[];
 };
 export type SubmitResult = { ok: true } | Fail
@@ -51,7 +51,7 @@ export async function submitReport(
   if (!existing && !input.location) return { ok: false, error: 'Add your location before submitting.' };
 
   const photoIds = input.photoIds ?? [];
-  const bad = await checkFiles(db, viewer, photoIds, /^image\//);
+  const bad = await checkFiles(db, viewer, photoIds);
   if (bad) return bad;
 
   let where = null;

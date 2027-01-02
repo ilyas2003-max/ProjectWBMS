@@ -6,7 +6,7 @@ import { placeNameAction, submitReportAction } from '@/app/actions.ts';
 import { ClientPicker } from '@/components/client-picker.tsx';
 import { FileLinks } from '@/components/file-links.tsx';
 import { Place } from '@/components/place.tsx';
-import { CameraPicker } from '@/components/files.tsx';
+import { CameraPicker, FilePicker } from '@/components/files.tsx';
 import { SLOT_NAME, type ReportStatus, type Slot } from '@/lib/rules.ts';
 import type { FileRef } from '@/lib/work.ts';
 import type { Client, ClientChoice } from '@/server/clients.ts';
@@ -54,7 +54,11 @@ export function SlotForm({ slot, savedText, savedNote, clients, savedClients, ph
   const [away, setAway] = useState<{ distanceKm: string; usualPlace: string } | null>(null);
   /** null: not touched, so an edit keeps what was saved. */
   const [choice, setChoice] = useState<ClientChoice | null>(null);
-  const [added, setAdded] = useState<FileRef[]>([]);
+  const [photo, setPhoto] = useState<FileRef[]>([]);
+  const [file, setFile] = useState<FileRef[]>([]);
+  const added = [...photo, ...file];
+  /** Still on their way: the report waits for them. */
+  const [sending, setSending] = useState({ photo: false, file: false });
   const [round, setRound] = useState(0);
   const [pending, start] = useTransition();
   const sent = sentAt !== null;
@@ -85,7 +89,7 @@ export function SlotForm({ slot, savedText, savedNote, clients, savedClients, ph
     here.current = location;
     try {
       const r = await submitReportAction({ slot, text, note, reason, location, clients: choice ?? undefined, photoIds: added.map((f) => f.id) });
-      if (r.ok) { setAway(null); setChoice(null); setAdded([]); setSpotted(null); setRound((n) => n + 1); }
+      if (r.ok) { setAway(null); setChoice(null); setPhoto([]); setFile([]); setSpotted(null); setRound((n) => n + 1); }
       else if ('needsReason' in r) setAway(r);
       else { setAway(null); setError(r.error); }
     } catch {
@@ -124,13 +128,14 @@ export function SlotForm({ slot, savedText, savedNote, clients, savedClients, ph
               <label className="mt-2 block"><span className="label">Notes</span>
                 <textarea className="input resize-y" rows={2} maxLength={2000} placeholder="Write a private note" value={note} onChange={(e) => setNote(e.target.value)} /></label>
               <div className="mt-2 flex flex-wrap items-start gap-2">
-                <CameraPicker name="photoIds" label="Open camera" onChange={setAdded} />
+                <CameraPicker name="photoIds" label="Open camera" onChange={setPhoto} onBusy={(b) => setSending((s) => ({ ...s, photo: b }))} />
+                <FilePicker name="photoIds" label="Upload file" look="chip" multiple onChange={setFile} onBusy={(b) => setSending((s) => ({ ...s, file: b }))} />
               </div>
             </div>
             </fieldset>
             {error && !locked && <p role="alert" className="mt-2 text-sm font-medium text-red-600">{error}</p>}
           </div>
-          <button type="button" className="btn w-full sm:size-10 sm:px-0" aria-label={`${sent ? 'Update' : 'Submit'} ${name}`} title={sent ? 'Update' : 'Submit'} onClick={() => submit()} disabled={pending || locating || locked || !text.trim() || (sent && !changed)}>
+          <button type="button" className="btn w-full sm:size-10 sm:px-0" aria-label={`${sent ? 'Update' : 'Submit'} ${name}`} title={sent ? 'Update' : 'Submit'} onClick={() => submit()} disabled={pending || locating || locked || sending.photo || sending.file || !text.trim() || (sent && !changed)}>
             {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <SendHorizontal className="size-4" aria-hidden />}
             <span className="sm:hidden">{pending ? 'Sending…' : sent ? 'Update report' : 'Submit report'}</span>
           </button>

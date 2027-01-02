@@ -29,9 +29,10 @@ async function upload(file: File): Promise<FileRef> {
   return r.file;
 }
 
-function useUploads(multiple: boolean, onChange?: (files: FileRef[]) => void) {
+function useUploads(multiple: boolean, onChange?: (files: FileRef[]) => void, onBusy?: (busy: boolean) => void) {
   const [list, setList] = useState<FileRef[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setShown] = useState(false);
+  const setBusy = (b: boolean) => { setShown(b); onBusy?.(b); };
   const [error, setError] = useState('');
   const change = (next: FileRef[]) => { setList(next); onChange?.(next); };
   const add = async (files: File[]) => {
@@ -46,13 +47,13 @@ function useUploads(multiple: boolean, onChange?: (files: FileRef[]) => void) {
 }
 
 /** Sends the files at once and puts their ids in hidden fields called `name`. */
-export function FilePicker({ name, label, accept, multiple = false, onChange, Icon = Paperclip, look = 'btn-light', iconOnly = false }: {
-  name: string; label: string; accept?: string; multiple?: boolean; onChange?: (files: FileRef[]) => void; Icon?: typeof Paperclip;
+export function FilePicker({ name, label, accept, multiple = false, onChange, onBusy, Icon = Paperclip, look = 'btn-light', iconOnly = false }: {
+  name: string; label: string; accept?: string; multiple?: boolean; onChange?: (files: FileRef[]) => void; onBusy?: (busy: boolean) => void; Icon?: typeof Paperclip;
   /** iconOnly: for a row of icons in a wrapping flex box. The chosen files go on a line of their own below it. */
   look?: string; iconOnly?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const u = useUploads(multiple, onChange);
+  const u = useUploads(multiple, onChange, onBusy);
   return (
     <div className={iconOnly ? 'contents' : ''}>
       <button type="button" className={iconOnly ? 'icon-btn' : look} aria-label={iconOnly ? label : undefined} title={iconOnly ? label : undefined} disabled={u.busy} onClick={() => input.current?.click()}>
@@ -70,10 +71,10 @@ export function FilePicker({ name, label, accept, multiple = false, onChange, Ic
 }
 
 /** Opens the camera, the back one on a phone, and attaches each photo taken, or with `single` only the last one. Nothing can be chosen from the device. */
-export function CameraPicker({ name, label, onChange, look = 'chip', iconOnly = false, single = false }: {
-  name: string; label: string; single?: boolean; onChange?: (files: FileRef[]) => void; look?: string; iconOnly?: boolean;
+export function CameraPicker({ name, label, onChange, onBusy, look = 'chip', iconOnly = false, single = false }: {
+  name: string; label: string; single?: boolean; onChange?: (files: FileRef[]) => void; onBusy?: (busy: boolean) => void; look?: string; iconOnly?: boolean;
 }) {
-  const u = useUploads(!single, onChange);
+  const u = useUploads(!single, onChange, onBusy);
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);

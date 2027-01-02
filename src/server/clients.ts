@@ -1,7 +1,9 @@
 import { asc, eq, sql } from 'drizzle-orm';
 import { oneOf, type Db } from '../db/client.ts';
 import { clients } from '../db/schema.ts';
+import { MAX_CLIENT_NAME, sheetPhone, type SheetRow } from '../lib/client-sheet.ts';
 import { worldPhone } from '../lib/countries.ts';
+import { managesStaff, type Viewer } from '../lib/roles.ts';
 import type { Fail } from './reports.ts';
 
 export type Client = { id: string; name: string };
@@ -28,6 +30,38 @@ export async function resolveClients(db: Db, c: ClientChoice): Promise<string[] 
     ids.push(added.id);
   }
   return [...new Set(ids)];
+}
+
+export type SkippedRow = { row: number; name: string; reason: string };
+export type ImportResult = { ok: true; added: { row: number; name: string; phone: string }[]; skipped: SkippedRow[] } | Fail;
+
+/** Many clients from an Excel file, by the rules for a single one. Lines that cannot be added are left out and explained. save: false only checks. */
+export async function importClients(db: Db, viewer: Viewer, rows: SheetRow[], save: boolean): Promise<ImportResult> {
+  if (!managesStaff(viewer.role)) return { ok: false, error: 'Only the CEO, COO and Admin can upload a client list.' };
+  const saved = await db.select({ name: clients.name, phone: clients.phone }).from(clients);
+  const names = new Map<string, string>(saved.map((c) => [c.name.toLowerCase(), 'already a client']));
+  const phones = new Map<string, string>(saved.flatMap((c) => (c.phone ? [[c.phone, `phone number already saved for ${c.name}`] as const] : [])));
+  let added: { row: number; name: string; phone: string }[] = [];
+  const skipped: SkippedRow[] = [];
+  for (const r of rows) {
+    const name = r.name.trim().replace(/\s+/g, ' ');
+    const phone = worldPhone(sheetPhone(r.phone));
+    const reason = !name ? 'no name'
+      : name.length > MAX_CLIENT_NAME ? `name is longer than ${MAX_CLIENT_NAME} letters`
+      : !r.phone.trim() ? 'no phone number'
+      : !phone ? `phone number ${r.phone} is not correct (10 digits, or + and the country code)`
+      : names.get(name.toLowerCase()) ?? phones.get(phone);
+    if (reason || !phone) { skipped.push({ row: r.row, name, reason: reason ?? '' }); continue; }
+    names.set(name.toLowerCase(), `same name as row ${r.row}`);
+    phones.set(phone, `same phone number as row ${r.row}`);
+    added.push({ row: r.row, name, phone });
+  }
+  if (save && added.length) {
+    const done = new Set((await db.insert(clients).values(added.map(({ name, phone }) => ({ name, phone }))).onConflictDoNothing().returning({ name: clients.name })).map((c) => c.name));
+    skipped.push(...added.filter((a) => !done.has(a.name)).map(({ row, name }) => ({ row, name, reason: 'just added by someone else' })));
+    added = added.filter((a) => done.has(a.name));
+  }
+  return { ok: true, added, skipped: skipped.sort((a, b) => a.row - b.row) };
 }
 
 export async function clientNames(db: Db): Promise<(ids: string[]) => string[]> {

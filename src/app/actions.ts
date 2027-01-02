@@ -5,6 +5,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { getDb } from '@/db/index.ts';
+import { MAX_CLIENT_ROWS } from '@/lib/client-sheet.ts';
 import { deviceName } from '@/lib/device.ts';
 import { isPin, normalPhone } from '@/lib/pin.ts';
 import { canRecordVoice, homeFor, ROLES } from '@/lib/roles.ts';
@@ -13,6 +14,7 @@ import { fromLocalInput, isDay } from '@/lib/time.ts';
 import { ADVANCE_KINDS, CATEGORIES, EXPENSE_TYPES, parseAmount, PRIORITIES, TASK_STATUSES } from '@/lib/work.ts';
 import * as auth from '@/server/login.ts';
 import * as money from '@/server/money.ts';
+import { importClients, type ImportResult } from '@/server/clients.ts';
 import { deleteRecord, RECORDS } from '@/server/delete.ts';
 import * as people from '@/server/people.ts';
 import { placeName } from '@/server/place.ts';
@@ -243,6 +245,17 @@ export async function decideAdvanceAction(id: string, approve: boolean): Promise
   const p = z.object({ id: z.uuid(), approve: z.boolean() }).safeParse({ id, approve });
   if (!p.success) return fail(p.error);
   return done(await money.decideAdvance(await getDb(), viewer, p.data.id, p.data.approve, new Date()));
+}
+
+/** save: false only says what would be added. */
+export async function importClientsAction(rows: unknown, save: boolean): Promise<ImportResult> {
+  const viewer = await requireViewer();
+  const p = z.object({
+    rows: z.array(z.object({ row: z.number().int(), name: z.string().max(1000), phone: z.string().max(1000) })).min(1).max(MAX_CLIENT_ROWS), save: z.boolean(),
+  }).safeParse({ rows, save });
+  if (!p.success) return fail(p.error);
+  const r = await importClients(await getDb(), viewer, p.data.rows, p.data.save);
+  return p.data.save ? done(r) : r;
 }
 
 /** "13:00" -> 780 */
