@@ -29,6 +29,9 @@ Cloudflare Workers (`wrangler.jsonc`). Copy `.env.example` to `.env` and fill in
 - `npm run db:setup` makes the tables, the bucket and the first Admin of an empty database.
 - `npm run deploy` adds new tables from `drizzle/` to Supabase, then puts the current version online. The keys go to Cloudflare as
   encrypted secrets, not in the code.
+  `npm run deploy -- --preview` only uploads it, to try on Cloudflare at its own address with the live data.
+- The site reaches the database through Cloudflare Hyperdrive (`hyperdrive` in `wrangler.jsonc`), which keeps its own copy of the
+  database password. After changing the password in Supabase, also run `npx wrangler hyperdrive update <id> --origin-password <new>`.
 - `npm run db:move -- online` copies the data from before Supabase (Cloudflare D1 and KV), once, into an empty Supabase database.
 
 Every table has row level security without rules, so Supabase's public web address for tables shows nothing. Keep it on for new

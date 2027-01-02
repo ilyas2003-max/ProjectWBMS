@@ -6,6 +6,10 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "dwms" }],
+  // The connection to Supabase (Hyperdrive): it keeps the address and password, checks Supabase's certificate, and does not cache.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "647cbe7962ea42c0aa6ef5b47830c338" }],
+  // Run next to the database, so pages that ask it several things stay quick.
+  "placement": { "region": "aws:ap-southeast-2" },
   "vars": { "GEOCODER": "nominatim" },
   "observability": { "enabled": true }
 }

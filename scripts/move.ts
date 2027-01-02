@@ -2,11 +2,11 @@
 //   npm run db:move -- online   the live site: Cloudflare D1 and KV  ->  Supabase
 //   npm run db:move -- local    this computer: .data/dwms.db         ->  .data/postgres (stop "npm run dev" first)
 // Every row and file is read back and compared; if anything differs, no rows are kept.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { isDeepStrictEqual } from 'node:util';
-import { getTableColumns, is, type InferInsertModel } from 'drizzle-orm';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { getTableColumns, is, sql, type InferInsertModel } from 'drizzle-orm';
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 import { openLocal } from '../src/db/local.ts';
 import * as schema from '../src/db/schema.ts';
@@ -23,13 +23,14 @@ if (from !== 'online' && from !== 'local') {
 }
 const old = from === 'online' ? {
   rows: (table: string): Row[] => JSON.parse(wrangler('d1', 'execute', 'dwms', '--remote', '--json', '--command', `select * from "${table}"`).toString())[0].results,
-  file: (id: string) => new Uint8Array(wrangler('kv', 'key', 'get', id, '--namespace-id', FILES_KV, '--remote')),
+  file: async (id: string) => new Uint8Array((await promisify(execFile)(process.execPath,
+    ['node_modules/wrangler/bin/wrangler.js', 'kv', 'key', 'get', id, '--namespace-id', FILES_KV, '--remote'], { encoding: 'buffer', maxBuffer: 1e9 })).stdout),
 } : openOldLocal();
 
 function openOldLocal() {
   if (!existsSync('.data/dwms.db')) throw new Error('.data/dwms.db was not found.');
   const db = new DatabaseSync('.data/dwms.db', { readOnly: true });
-  return { rows: (table: string) => db.prepare(`select * from "${table}"`).all() as Row[], file: (id: string) => new Uint8Array(readFileSync(`.data/files/${id}`)) };
+  return { rows: (table: string) => db.prepare(`select * from "${table}"`).all() as Row[], file: async (id: string) => new Uint8Array(readFileSync(`.data/files/${id}`)) };
 }
 
 /** A table comes after the ones it points to. */
@@ -62,7 +63,9 @@ const sorted = (rows: Row[]) => rows.map((r) => [JSON.stringify(r, Object.keys(r
 // All of it is read before the new database is opened: waiting for Wrangler would make the connection time out.
 if (from === 'online') supabaseValues();
 const data = tables.map((table) => ({ table, name: getTableConfig(table).name, rows: old.rows(getTableConfig(table).name).map((r) => convert(table, r)) }));
-const uploads = data.find((d) => d.table === schema.files)!.rows.map((r) => ({ id: r.id as string, content: old.file(r.id as string) }));
+const fileIds = data.find((d) => d.table === schema.files)!.rows.map((r) => r.id as string);
+const uploads: { id: string; content: Uint8Array }[] = [];
+for (let i = 0; i < fileIds.length; i += 4) uploads.push(...await Promise.all(fileIds.slice(i, i + 4).map(async (id) => ({ id, content: await old.file(id) }))));
 
 const target = from === 'online' ? await openSupabase() : openLocal();
 const { db, close } = target;
@@ -78,6 +81,8 @@ try {
   }
 
   await db.transaction(async (tx) => {
+    // Supabase sends numbers back rounded to 15 digits. They are stored exactly, and must be compared exactly.
+    await tx.execute(sql`set local extra_float_digits = 1`);
     for (const { table, name, rows } of data) {
       await tx.delete(table); // only the settings row that an unfinished setup can leave
       for (let i = 0; i < rows.length; i += 200) await tx.insert(table).values(rows.slice(i, i + 200) as InferInsertModel<typeof table>[]);

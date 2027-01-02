@@ -16,13 +16,13 @@ export const together = (db: Db, queries: SQLWrapper[]) => db.transaction(async 
 /** Like inArray, but the whole list is one value, whatever its length. */
 export const oneOf = (column: Column, ids: string[]): SQL => sql`${column} in (select jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb))`;
 
-/** The Supabase database. */
-export async function connect(url: string, files: FileStore = supabaseFiles()) {
+/** The Supabase database. viaHyperdrive: the address is Cloudflare's connector. */
+export async function connect(url: string, files: FileStore = supabaseFiles(), viaHyperdrive = false) {
   const { default: postgres } = await import('postgres');
   const { drizzle } = await import('drizzle-orm/postgres-js');
-  // Always encrypted, except to a database on this computer. prepare: false is needed by Supabase's transaction pooler.
+  // Always encrypted, except to a database on this computer and to Hyperdrive, which is inside Cloudflare and encrypts the rest of the way. prepare: false is needed by Supabase's transaction pooler.
   const here = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-  const client = postgres(url, { prepare: false, max: 5, connect_timeout: 15, onnotice: () => {}, ssl: here ? false : 'require' });
+  const client = postgres(url, { prepare: false, max: 5, connect_timeout: 15, onnotice: () => {}, ssl: here || viaHyperdrive ? false : 'require' });
   const db = drizzle(client, { schema });
   return {
     db: Object.assign(db, { files }) as unknown as Db,

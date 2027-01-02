@@ -8,13 +8,14 @@ const store = globalThis as unknown as { dwmsPg?: { key: string; db: Promise<Db>
 /** On Cloudflare a connection may only be used by the request that opened it, so each request gets its own. */
 const perRequest = new WeakMap<object, Promise<Db>>();
 
-function request(): object | null {
-  try { return getCloudflareContext().ctx; } catch { return null; } // on this computer
+type OnCloudflare = { ctx: object; env: { HYPERDRIVE?: { connectionString: string } } };
+function request(): OnCloudflare | null {
+  try { return getCloudflareContext() as unknown as OnCloudflare; } catch { return null; } // on this computer
 }
 
 /** DATABASE_URL set: Supabase. Otherwise the database on this computer, where new tables are added by themselves. */
-async function open(url: string | undefined): Promise<Db> {
-  if (url) return (await connect(url)).db;
+async function open(url: string | undefined, viaHyperdrive = false): Promise<Db> {
+  if (url) return (await connect(url, undefined, viaHyperdrive)).db;
   const { openLocal } = await import('./local.ts');
   const local = openLocal();
   await local.migrate();
@@ -22,14 +23,17 @@ async function open(url: string | undefined): Promise<Db> {
 }
 
 export function getDb(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
-  const ctx = request();
-  if (ctx) {
-    if (!url) throw new Error('DATABASE_URL is not set on Cloudflare.');
-    const db = perRequest.get(ctx) ?? open(url);
+  const live = request();
+  if (live) {
+    const { ctx, env } = live;
+    // Cloudflare's connector to Supabase. Workers cannot connect directly: they do not accept Supabase's own certificate.
+    const url = env.HYPERDRIVE?.connectionString;
+    if (!url) throw new Error('The HYPERDRIVE binding is missing in wrangler.jsonc.');
+    const db = perRequest.get(ctx) ?? open(url, true);
     perRequest.set(ctx, db);
     return db;
   }
+  const url = process.env.DATABASE_URL;
   const key = url ?? `local ${journal.entries.length}`;
   if (store.dwmsPg?.key !== key) {
     const before = store.dwmsPg?.db;
