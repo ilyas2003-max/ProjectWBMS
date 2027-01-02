@@ -430,7 +430,8 @@ describe('reports screen', () => {
     await submitReport(db, who.zeba, { ...base, text: 'Plan 2' }, ist('09:30'), async () => 'Office');
     const [row] = await loadDays(db, who.manager, { ...Q, staffId: who.zeba.id }, NOW);
     expect(row.reports[0]).toMatchObject({ text: 'Plan 2', clients: ['Acme'], photos: [{ id: photo }] });
-    expect((await buildTables(db, who.ceo, 'clients', Q, NOW))[0].rows[0].cells[0]).toBe('Acme');
+    await db.insert(tables.clients).values({ name: 'Zenith', phone: '9123456799' });
+    expect((await buildTables(db, who.ceo, 'clients', Q, NOW))[0].rows.map((r) => r.cells)).toEqual([['Acme', 1, '0 of 0', 0], ['Zenith', 0, '0 of 0', 0]]); // without work too
   });
   it('shows the note in a report only to its writer, the CEO and Admin', async () => {
     const send = (note?: string) => submitReport(db, who.zeba, { slot: 'morning', text: 'Plan', note, location: office }, ist('09:00'), async () => 'Office');

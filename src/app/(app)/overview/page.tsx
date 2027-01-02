@@ -69,7 +69,7 @@ export default async function OverviewPage({ searchParams }: PageProps<'/overvie
         <Card name="Advance (income)" value={formatMoney(t.advance)} note="approved advances" color="text-green-700" />
       </dl>
       {/* The others have it on the Clients tab of their Overview. */}
-      {!seesTeam(viewer.role) && <section className="mb-6"><h2 className="section-title mb-2">Clients</h2><ClientsCard db={db} viewer={viewer} /></section>}
+      {!seesTeam(viewer.role) && <section className="mb-6"><h2 className="section-title mb-2">Clients</h2><ClientsCard db={db} /></section>}
       {reports && <><h2 className="section-title mb-2">Day wise <span className="font-normal text-gray-500">({rows.length})</span></h2>
       {!rows.length && <p className="text-sm text-gray-600">Nothing to show for these dates.</p>}
       <ul className="card grid divide-y divide-gray-200 empty:hidden">

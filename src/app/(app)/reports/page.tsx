@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { AutoForm } from '@/components/auto-form.tsx';
-import { ClientsCard } from '@/components/clients-card.tsx';
+import { ClientUpload } from '@/components/client-upload.tsx';
 import { DateChips } from '@/components/date-chips.tsx';
 import { DailyReportsList } from '@/components/daily-reports-list.tsx';
 import { DataTable } from '@/components/data-table.tsx';
@@ -21,7 +21,7 @@ import { filterQuery, formatRange, MAX_DAYS, readFilter, type Preset } from '@/s
 import { listDepartments } from '@/server/people.ts';
 import { mayOpen } from '@/server/reports.ts';
 import { requireViewer } from '@/server/session.ts';
-import { loadReport, overview, peopleInScope, tablesFor } from '@/server/summary.ts';
+import { clientsFor, loadReport, overview, peopleInScope, tablesFor } from '@/server/summary.ts';
 
 export const metadata: Metadata = { title: 'Reports' };
 
@@ -35,13 +35,13 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
   const f = readFilter(q, today);
   const money = seesMoney(viewer.role);
   if (f.tab === 'expenses' && !money) redirect(`/reports?${filterQuery({ ...f, tab: 'overview' })}`);
-  const [data, people, departments] = await Promise.all([
-    loadReport(db, viewer, f, now), peopleInScope(db, viewer), listDepartments(db),
+  const [data, people, departments, clients] = await Promise.all([
+    loadReport(db, viewer, f, now), peopleInScope(db, viewer), listDepartments(db), clientsFor(db, f.tab),
   ]);
   const openStaff = z.uuid().safeParse(q.open).data;
   const open = openStaff && isDay(q.day) && await mayOpen(db, viewer, openStaff) ? { staffId: openStaff, day: q.day } : null;
   const query = filterQuery(f);
-  const tables = f.tab === 'overview' ? [] : tablesFor(data, f.tab);
+  const tables = f.tab === 'overview' ? [] : tablesFor(data, f.tab, clients);
   const range = (preset: Preset) => `/reports?${filterQuery(f, { range: preset, ...(preset === 'custom' ? { from: f.from, to: f.to } : {}) })}`;
   return (
     <>
@@ -65,7 +65,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
           staffLink={(id) => `/reports/staff/${id}?${filterQuery({ ...f, staffId: undefined, departmentId: undefined })}`} />
       ) : (
         <div className="space-y-6">
-          {f.tab === 'clients' && <ClientsCard db={db} viewer={viewer} />}
+          {f.tab === 'clients' && <div className="card overflow-hidden"><ClientUpload /></div>}
           {tables.map((t, i) => (
             <section key={t.name}>
               <div className="mb-2 flex items-center justify-between gap-2">

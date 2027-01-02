@@ -5,6 +5,7 @@ import { seesEveryone, seesMoney, type Viewer } from '../lib/roles.ts';
 import { SLOTS, type ReportStatus } from '../lib/rules.ts';
 import { formatDay, formatTime, localTime } from '../lib/time.ts';
 import { ADVANCE_KIND_NAME, ADVANCE_STATUS_NAME, CATEGORY_NAME, EXPENSE_TYPE_NAME, PRIORITY_NAME, TASK_STATUS_NAME } from '../lib/work.ts';
+import { listClients, type Client } from './clients.ts';
 import type { RecordKind } from './delete.ts';
 import { listAdvances, listExpenses, type Range } from './money.ts';
 import { departmentHeads, headNames } from './people.ts';
@@ -89,9 +90,14 @@ export function overview(d: ReportData) {
   return { totals: count(d), rows };
 }
 
-export const buildTables = async (db: Db, viewer: Viewer, tab: ReportTab, q: Range, now: Date) => tablesFor(await loadReport(db, viewer, q, now), tab);
+export const buildTables = async (db: Db, viewer: Viewer, tab: ReportTab, q: Range, now: Date) =>
+  tablesFor(...await Promise.all([loadReport(db, viewer, q, now), tab, clientsFor(db, tab)]));
 
-export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
+/** The Clients tab shows every client, also without any work in these dates. */
+export const clientsFor = async (db: Db, ...tabs: ReportTab[]): Promise<Client[]> => (tabs.includes('clients') ? listClients(db) : []);
+
+/** clients: from clientsFor. */
+export function tablesFor(data: ReportData, tab: ReportTab, clients: Client[]): Table[] {
   const { days, tasks, expenses, advances, showMoney } = data;
   const done = (list: TaskView[]) => `${list.filter((t) => t.status === 'completed').length} of ${list.length}`;
   const spent = (list: typeof expenses) => sum(list, (e) => e.amountPaise) / 100;
@@ -160,14 +166,14 @@ export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
           .map((n) => ({ record: { kind: 'note', id: n.id, name: n.text }, cells: [formatDay(localTime(n.at).day), formatTime(n.at), n.author, n.task, n.text, n.private ? 'Chosen people' : 'Everyone on the task'] })),
       }];
     case 'clients': {
-      const reports = days.flatMap((d) => d.reports);
-      const names = [...new Set([
-        ...reports.flatMap((r) => r.clients), ...tasks.flatMap((t) => t.clients), ...(showMoney ? expenses.flatMap((e) => e.client ?? []) : []),
-      ])].sort((a, b) => a.localeCompare(b));
+      const rows = new Map(clients.map((c) => [c.name, { id: c.id, reports: 0, done: 0, tasks: 0, paise: 0 }]));
+      for (const name of days.flatMap((d) => d.reports).flatMap((r) => r.clients)) { const c = rows.get(name); if (c) c.reports++; }
+      for (const t of tasks) for (const name of t.clients) { const c = rows.get(name); if (c) { c.tasks++; if (t.status === 'completed') c.done++; } }
+      if (showMoney) for (const e of expenses) { const c = rows.get(e.client ?? ''); if (c) c.paise += e.amountPaise; }
       return [{
         name: 'Clients', columns: cols('Client', 'Reports', 'Tasks done', ...(showMoney ? ['Expense ₹'] : [])),
-        rows: names.map((n) => ({
-          cells: [n, reports.filter((r) => r.clients.includes(n)).length, done(tasks.filter((t) => t.clients.includes(n))), ...(showMoney ? [spent(expenses.filter((e) => e.client === n))] : [])],
+        rows: [...rows].sort(([a], [b]) => a.localeCompare(b)).map(([name, c]) => ({
+          record: { kind: 'client', id: c.id, name }, cells: [name, c.reports, `${c.done} of ${c.tasks}`, ...(showMoney ? [c.paise / 100] : [])],
         })),
       }];
     }

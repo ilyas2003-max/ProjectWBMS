@@ -5,7 +5,7 @@ import { localTime } from '@/lib/time.ts';
 import { toExcel } from '@/server/excel.ts';
 import { describeFilter, readFilter } from '@/server/filter.ts';
 import { getViewer } from '@/server/session.ts';
-import { loadReport, REPORT_TABS, tablesFor } from '@/server/summary.ts';
+import { clientsFor, loadReport, REPORT_TABS, tablesFor } from '@/server/summary.ts';
 
 export async function GET(req: NextRequest) {
   const viewer = await getViewer();
@@ -13,10 +13,11 @@ export async function GET(req: NextRequest) {
   const db = await getDb();
   const now = new Date();
   const f = readFilter(Object.fromEntries(req.nextUrl.searchParams), localTime(now).day);
-  const [data, title] = await Promise.all([loadReport(db, viewer, f, now), describeFilter(db, viewer, f)]);
-  // full=1: every tab in one file, one sheet each.
   const full = req.nextUrl.searchParams.get('full') === '1';
-  const tables = (full ? REPORT_TABS : [f.tab]).flatMap((t) => tablesFor(data, t));
+  const tabs = full ? REPORT_TABS : [f.tab];
+  const [data, title, clients] = await Promise.all([loadReport(db, viewer, f, now), describeFilter(db, viewer, f), clientsFor(db, ...tabs)]);
+  // full=1: every tab in one file, one sheet each.
+  const tables = tabs.flatMap((t) => tablesFor(data, t, clients));
   if (!tables.length) return new Response('Not found', { status: 404 });
   return new Response(new Uint8Array(await toExcel(tables, title)), {
     headers: {
