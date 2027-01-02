@@ -7,16 +7,18 @@ import { z } from 'zod';
 import { getDb } from '@/db/index.ts';
 import { deviceName } from '@/lib/device.ts';
 import { isPin, normalPhone } from '@/lib/pin.ts';
-import { homeFor, ROLES } from '@/lib/roles.ts';
+import { canRecordVoice, homeFor, ROLES } from '@/lib/roles.ts';
 import { SLOTS } from '@/lib/rules.ts';
 import { fromLocalInput, isDay } from '@/lib/time.ts';
 import { ADVANCE_KINDS, CATEGORIES, EXPENSE_TYPES, parseAmount, PRIORITIES, TASK_STATUSES } from '@/lib/work.ts';
 import * as auth from '@/server/login.ts';
 import * as money from '@/server/money.ts';
+import { deleteRecord, RECORDS } from '@/server/delete.ts';
 import * as people from '@/server/people.ts';
 import { placeName } from '@/server/place.ts';
 import * as reports from '@/server/reports.ts';
 import { clearToken, getToken, requireViewer, setToken, setViewAs } from '@/server/session.ts';
+import { markCompletedSeen, markUpdatesSeen } from '@/server/updates.ts';
 import * as tasks from '@/server/tasks.ts';
 
 export type FormState = { ok: boolean; error?: string } | null;
@@ -45,12 +47,13 @@ export async function viewAsAction(f: FormData) {
   redirect('/');
 }
 
-const clientChoice = z.object({ ids: z.array(z.uuid()).max(50), newName: z.string().trim().max(100), newPhone: z.string().max(20).optional() });
+const clientChoice = z.object({ ids: z.array(z.uuid()).max(50), newName: z.string().trim().max(100), newPhone: z.string().max(30).optional() });
 const fileIds = z.array(z.uuid()).max(10, 'Attach at most 10 files.');
 
 const reportSchema = z.object({
   slot: z.enum(SLOTS),
   text: z.string().trim().min(1, 'Write your report first.').max(5000),
+  note: z.string().trim().max(2000).optional(),
   reason: z.string().max(500).optional(),
   location: z.object({
     lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().nonnegative().optional(),
@@ -68,11 +71,19 @@ export async function submitReportAction(input: unknown): Promise<reports.Submit
   return r;
 }
 
+/** The address of the location just found, shown before the report is sent. Nothing is saved. */
+export async function placeNameAction(input: unknown): Promise<string> {
+  await requireViewer();
+  const p = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).safeParse(input);
+  return p.success ? placeName(p.data) : '';
+}
+
 const personSchema = z.object({
   id: z.union([z.uuid(), z.literal('').transform(() => null)]),
   name: z.string().trim().min(1, 'Enter a name.').max(100),
   phone: z.string().transform((v, ctx) => normalPhone(v) ?? (ctx.addIssue('Enter a 10-digit phone number.'), z.NEVER)),
   role: z.enum(ROLES),
+  designation: z.string().trim().max(100).transform((v) => v || null),
   departmentId: z.union([z.uuid(), z.literal('').transform(() => null)]),
   active: z.literal('on').optional().transform(Boolean),
   pin: z.string().refine((v) => v === '' || isPin(v), 'The PIN must be 4 digits.').transform((v) => v || undefined),
@@ -101,7 +112,7 @@ export async function changePinAction(_: FormState, f: FormData): Promise<FormSt
   const viewer = await requireViewer();
   const next = field(f, 'next');
   if (!isPin(next)) return { ok: false, error: 'The new PIN must be 4 digits.' };
-  return people.changeOwnPin(await getDb(), viewer, field(f, 'current'), next);
+  return people.changeOwnPin(await getDb(), viewer, field(f, 'current'), next, new Date(), await getToken());
 }
 
 export type Result = { ok: true } | reports.Fail;
@@ -114,7 +125,7 @@ const clientsIn = (f: FormData) => ({ ids: ids(f, 'clientIds'), newName: field(f
 const optional = (f: FormData, k: string) => field(f, k) || null;
 
 const taskSchema = z.object({
-  title: z.string().min(1, 'Write the task first.').max(300),
+  title: z.string().max(300),
   details: z.string().max(5000),
   priority: z.enum(PRIORITIES, 'Choose a priority.'),
   targets: z.array(z.string().transform((v, ctx): tasks.Target => {
@@ -127,7 +138,7 @@ const taskSchema = z.object({
   dueDay: z.string().refine(isDay, 'Check the due date.').nullable(),
   remindAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Check the reminder time.').transform(fromLocalInput).nullable(),
   clients: clientChoice, fileIds, voiceId: z.uuid().nullable(),
-});
+}).refine((t) => t.title || t.voiceId, 'Write the task first.').transform((t) => ({ ...t, title: t.title || 'Voice task' }));
 
 export async function createTaskAction(f: FormData): Promise<Result> {
   const viewer = await requireViewer();
@@ -139,11 +150,26 @@ export async function createTaskAction(f: FormData): Promise<Result> {
   return done(await tasks.createTask(await getDb(), viewer, p.data, new Date()));
 }
 
-export async function taskStatusAction(id: string, status: string): Promise<Result> {
+/** all: for everyone the task was given to, not only yourself. */
+export async function taskStatusAction(id: string, status: string, all: boolean): Promise<Result> {
   const viewer = await requireViewer();
-  const p = z.object({ id: z.uuid(), status: z.enum(TASK_STATUSES) }).safeParse({ id, status });
+  const p = z.object({ id: z.uuid(), status: z.enum(TASK_STATUSES), all: z.boolean() }).safeParse({ id, status, all });
   if (!p.success) return fail(p.error);
-  return done(await tasks.setTaskStatus(await getDb(), viewer, p.data.id, p.data.status, new Date()));
+  return done(await tasks.setTaskStatus(await getDb(), viewer, p.data.id, p.data.status, new Date(), p.data.all));
+}
+
+export async function seenUpdatesAction(until: string): Promise<Result> {
+  const viewer = await requireViewer();
+  const p = z.iso.datetime().safeParse(until);
+  if (!p.success) return fail(p.error);
+  return done(await markUpdatesSeen(await getDb(), viewer, new Date(p.data), new Date()));
+}
+
+export async function seenCompletedAction(until: string): Promise<Result> {
+  const viewer = await requireViewer();
+  const p = z.iso.datetime().safeParse(until);
+  if (!p.success) return fail(p.error);
+  return done(await markCompletedSeen(await getDb(), viewer, new Date(p.data), new Date()));
 }
 
 export async function deleteTaskAction(id: string): Promise<Result> {
@@ -153,15 +179,29 @@ export async function deleteTaskAction(id: string): Promise<Result> {
   return done(await tasks.deleteTask(await getDb(), viewer, p.data));
 }
 
+/** Every delete that is asked about first in DeleteButton. */
+export async function deleteAction(kind: string, id: string): Promise<Result> {
+  const viewer = await requireViewer();
+  const p = z.object({ kind: z.enum(['person', 'department', ...RECORDS]), id: z.uuid() }).safeParse({ kind, id });
+  if (!p.success) return fail(p.error);
+  const db = await getDb();
+  if (p.data.kind === 'person') return done(await people.deletePerson(db, viewer, p.data.id));
+  if (p.data.kind === 'department') return done(await people.deleteDepartment(db, viewer, p.data.id));
+  return done(await deleteRecord(db, viewer, p.data.kind, p.data.id, new Date()));
+}
+
 export async function addNoteAction(f: FormData): Promise<Result> {
   const viewer = await requireViewer();
   const p = z.object({
-    id: z.uuid(), text: z.string().min(1, 'Write a note first.').max(2000), visibleTo: z.array(z.uuid()).max(500).nullable(), fileIds,
+    id: z.uuid(), text: z.string().max(2000), visibleTo: z.array(z.uuid()).max(500).nullable(), fileIds,
   }).safeParse({
     id: field(f, 'id'), text: field(f, 'text'), fileIds: ids(f, 'fileIds'), visibleTo: f.get('private') ? ids(f, 'visibleTo') : null,
   });
   if (!p.success) return fail(p.error);
   const { id, ...note } = p.data;
+  // The CEO may send a voice note without any text.
+  if (!note.text && note.fileIds.length && canRecordVoice(viewer.role)) note.text = 'Voice note';
+  if (!note.text) return { ok: false, error: 'Write a note first.' };
   return done(await tasks.addNote(await getDb(), viewer, id, note, new Date()));
 }
 
@@ -171,10 +211,12 @@ export async function saveExpenseAction(f: FormData): Promise<Result> {
   const viewer = await requireViewer();
   const p = z.object({
     id: z.uuid().nullable(), category: z.enum(CATEGORIES, 'Choose a category.'), type: z.enum(EXPENSE_TYPES, 'Choose a type.'),
-    amountPaise: amount, details: z.string().min(1, 'Write what this expense was for.').max(500), clients: clientChoice, billId: z.uuid().nullable(),
+    amountPaise: amount, details: z.string().min(1, 'Write what this expense was for.').max(500), clients: clientChoice,
+    billId: z.uuid().nullable(), beforeId: z.uuid().nullable(), afterId: z.uuid().nullable(),
   }).safeParse({
     id: optional(f, 'id'), category: field(f, 'category'), type: field(f, 'type'), amountPaise: field(f, 'amount'),
     details: field(f, 'details'), clients: clientsIn(f), billId: optional(f, 'billId'),
+    beforeId: optional(f, 'beforeId'), afterId: optional(f, 'afterId'),
   });
   if (!p.success) return fail(p.error);
   const { id, ...input } = p.data;
@@ -190,7 +232,7 @@ export async function deleteExpenseAction(id: string): Promise<Result> {
 
 export async function requestAdvanceAction(f: FormData): Promise<Result> {
   const viewer = await requireViewer();
-  const p = z.object({ kind: z.enum(ADVANCE_KINDS), amountPaise: amount, reason: z.string().min(1, 'Write the reason.').max(500) })
+  const p = z.object({ kind: z.enum(ADVANCE_KINDS), amountPaise: amount, reason: z.string().min(1, 'Write the purpose.').max(500) })
     .safeParse({ kind: field(f, 'kind'), amountPaise: field(f, 'amount'), reason: field(f, 'reason') });
   if (!p.success) return fail(p.error);
   return done(await money.requestAdvance(await getDb(), viewer, p.data, new Date()));
@@ -209,7 +251,7 @@ const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Check the times.').
 export async function saveSettingsAction(f: FormData): Promise<Result> {
   const viewer = await requireViewer();
   const p = z.object({
-    attendanceCutoff: clock, morningDeadline: clock, afternoonDeadline: clock, closingDeadline: clock,
+    attendanceCutoff: clock, morningCloses: clock, afternoonDeadline: clock, closingDeadline: clock, closingCloses: clock,
     lateGrace: z.coerce.number('Check the late grace.').int().min(0).max(120, 'The late grace can be at most 120 minutes.'),
   }).safeParse(Object.fromEntries(f));
   if (!p.success) return fail(p.error);

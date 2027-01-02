@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { together, type Db } from '../db/client.ts';
 import { loginEvents, sessions, staff } from '../db/schema.ts';
 import { checkPin, hashPin, isPin, normalPhone } from '../lib/pin.ts';
@@ -7,12 +7,23 @@ import type { Viewer } from '../lib/roles.ts';
 
 export const SESSION_DAYS = 30;
 const FREE_TRIES = 5;
-const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 let dummyHash: Promise<string> | undefined;
 
 const WRONG = 'Phone number or PIN is not correct.';
 
 export type LoginResult = { ok: true; token: string; role: Viewer['role'] } | { ok: false; error: string };
+
+/** Counts a try before the PIN is checked. Nothing comes back while the account is locked. */
+export async function countTry(db: Db, who: SQL | undefined, now: Date) {
+  const lockMinutes = sql`least(240, 15 * power(2, least(10, ${staff.failedAttempts} + 1 - ${FREE_TRIES})))`;
+  const [person] = await db.update(staff).set({
+    failedAttempts: sql`${staff.failedAttempts} + 1`,
+    lockedUntil: sql`case when ${staff.failedAttempts} + 1 >= ${FREE_TRIES}
+      then ${now.toISOString()}::timestamptz + ${lockMinutes} * interval '1 minute' end`,
+  }).where(and(who, eq(staff.active, true), or(isNull(staff.lockedUntil), lte(staff.lockedUntil, now)))).returning();
+  return person;
+}
 
 /**
  * A 4-digit PIN has 10,000 combinations, so guessing must be slow: from the 5th wrong try the account locks for
@@ -23,14 +34,7 @@ export async function login(db: Db, phoneInput: string, pin: string, now: Date, 
   const phone = normalPhone(phoneInput);
   if (!phone || !isPin(pin)) return { ok: false, error: 'Enter your 10-digit phone number and 4-digit PIN.' };
 
-  const lockMinutes = sql`min(240, 15 * (1 << min(10, ${staff.failedAttempts} + 1 - ${FREE_TRIES})))`;
-  const [person] = await db.update(staff).set({
-    failedAttempts: sql`${staff.failedAttempts} + 1`,
-    lockedUntil: sql`case when ${staff.failedAttempts} + 1 >= ${FREE_TRIES}
-      then ${now.getTime()} + ${lockMinutes} * 60000 end`,
-  }).where(and(
-    eq(staff.phone, phone), eq(staff.active, true), or(isNull(staff.lockedUntil), lte(staff.lockedUntil, now)),
-  )).returning();
+  const person = await countTry(db, eq(staff.phone, phone), now);
 
   if (!person) {
     const [locked] = await db.select({ until: staff.lockedUntil }).from(staff)

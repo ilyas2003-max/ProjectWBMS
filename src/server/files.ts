@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull, lt, type SQL } from 'drizzle-orm';
 import { oneOf, type Db } from '../db/client.ts';
-import { dailyReports, expenses, files, staff, taskNotes } from '../db/schema.ts';
-import { canSee, type Viewer } from '../lib/roles.ts';
+import { dailyReports, files, staff, taskNotes } from '../db/schema.ts';
+import { canRecordVoice, canSee, seesMoney, type Viewer } from '../lib/roles.ts';
 import { MAX_FILE_MB, type FileRef } from '../lib/work.ts';
 import type { Fail } from './reports.ts';
 import { findTask, noteIsVisible } from './tasks.ts';
@@ -11,16 +11,20 @@ type Kind = NonNullable<typeof files.$inferSelect.kind>;
 /** Types the browser may show in the page. Everything else is only ever downloaded. */
 export const SHOWN = /^(image\/(png|jpeg|webp|gif)|audio\/(webm|mp4|ogg|mpeg)|application\/pdf)$/;
 
+/** Also by name: a device does not always say that a file is sound. */
+const SOUND = /[.](aac|amr|flac|m4a|mp3|oga|ogg|opus|wav|weba|wma)$/i;
+
 export async function saveFile(
   db: Db, viewer: Viewer, f: { name: string; mime: string; data: Uint8Array }, now: Date,
 ): Promise<{ ok: true; file: FileRef } | Fail> {
   if (!f.data.length) return { ok: false, error: 'This file is empty.' };
   if (f.data.length > MAX_FILE_MB * 1024 * 1024) return { ok: false, error: `The file is larger than ${MAX_FILE_MB} MB.` };
+  const mime = f.mime.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+  if ((mime.startsWith('audio/') || SOUND.test(f.name.trim())) && !canRecordVoice(viewer.role)) return { ok: false, error: 'Only the CEO can send a voice note.' };
   // Files chosen in a form that was never sent.
   await dropContent(db, await db.delete(files).where(and(
     eq(files.ownerId, viewer.id), isNull(files.kind), lt(files.createdAt, new Date(now.getTime() - 86_400_000)),
   )).returning({ id: files.id }));
-  const mime = f.mime.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
   const id = crypto.randomUUID();
   await db.files.put(id, f.data);
   const [file] = await db.insert(files).values({ id, ownerId: viewer.id, name: f.name.slice(0, 200) || 'file', mime, createdAt: now })
@@ -63,9 +67,10 @@ async function maySee(db: Db, viewer: Viewer, f: { ownerId: string; kind: Kind |
     const [n] = await db.select().from(taskNotes).where(eq(taskNotes.id, f.refId));
     return Boolean(n && noteIsVisible(viewer, n) && await findTask(db, viewer, n.taskId));
   }
-  const from = f.kind === 'report' ? dailyReports : expenses;
-  const [p] = await db.select({ id: staff.id, departmentId: staff.departmentId }).from(from)
-    .innerJoin(staff, eq(staff.id, from.staffId)).where(eq(from.id, f.refId));
+  // Bills and photos of an expense.
+  if (f.kind !== 'report') return seesMoney(viewer.role);
+  const [p] = await db.select({ id: staff.id, departmentId: staff.departmentId }).from(dailyReports)
+    .innerJoin(staff, eq(staff.id, dailyReports.staffId)).where(eq(dailyReports.id, f.refId));
   return Boolean(p && canSee(viewer, p));
 }
 

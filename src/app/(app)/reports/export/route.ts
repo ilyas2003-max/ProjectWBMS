@@ -17,6 +17,7 @@ export async function GET(req: NextRequest) {
   // full=1: every tab in one file, one sheet each.
   const full = req.nextUrl.searchParams.get('full') === '1';
   const tables = (full ? REPORT_TABS : [f.tab]).flatMap((t) => tablesFor(data, t));
+  if (!tables.length) return new Response('Not found', { status: 404 });
   return new Response(new Uint8Array(await toExcel(tables, title)), {
     headers: {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

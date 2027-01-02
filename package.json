@@ -12,14 +12,17 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:setup": "node scripts/setup.ts",
-    "db:setup:online": "node scripts/setup.ts --online",
+    "ceo:pin": "node scripts/ceo-pin.ts",
+    "db:move": "node scripts/move.ts",
     "deploy": "node scripts/deploy.ts"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@opennextjs/cloudflare": "^1.21.2",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.96.0",
     "next": "^16.5.3",
+    "postgres": "^4.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",

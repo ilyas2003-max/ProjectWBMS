@@ -32,6 +32,19 @@ export function readFilter(q: Query, today: string) {
 }
 export type Filter = ReturnType<typeof readFilter>;
 
+/** The dates of one list (components/list-dates.tsx). null: none chosen, so the list shows what it shows by itself. */
+export function readListDates(q: Query, name: string, today: string) {
+  const range = q[name];
+  if (typeof range !== 'string' || !Object.hasOwn(PRESETS, range)) return null;
+  const { preset, from, to, cut } = readFilter({ range, from: q[`${name}_from`], to: q[`${name}_to`] }, today);
+  return { preset, from, to, cut };
+}
+export type ListFilter = NonNullable<ReturnType<typeof readListDates>>;
+/** The dates of these lists as they stand in the address, for a link that changes something else. */
+export const keepListDates = (q: Query, names: string[]): Record<string, string> => Object.fromEntries(
+  names.flatMap((n) => [n, `${n}_from`, `${n}_to`]).flatMap((k) => (typeof q[k] === 'string' ? [[k, q[k]]] : [])),
+);
+
 export const filterQuery = (f: Filter, change: Record<string, string> = {}) => new URLSearchParams({
   tab: f.tab, range: f.preset, ...(f.preset === 'custom' ? { from: f.from, to: f.to } : {}),
   ...(f.departmentId ? { dept: f.departmentId } : {}), ...(f.staffId ? { staff: f.staffId } : {}), ...change,

@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, gte, lte, ne, or, sql } from 'drizzle-orm';
 import { oneOf, together, type Db } from '../db/client.ts';
 import { attendance, attendanceComments, dailyReports, departments, settings, staff } from '../db/schema.ts';
-import { distanceM, usualPlace, USUAL_DAYS, USUAL_RADIUS_M, type Point } from '../lib/geo.ts';
+import { distanceM, isElsewhere, usualPlace, USUAL_DAYS, type Point } from '../lib/geo.ts';
 import {
-  canSee, canUseComments, canVerify, isTop, sendsReports, seesEveryone, seesLocationFlag, seesTeam, type Viewer,
+  canSee, canUseComments, canVerify, isTop, sendsReports, seesEveryone, seesLocationFlag, seesReportNote, seesTeam, type Viewer,
 } from '../lib/roles.ts';
 import {
-  attendanceFor, isClosed, reportStatus, SLOTS, type AttendanceStatus, type ReportStatus, type Slot, type Times,
+  attendanceFor, closesAt, isClosed, reportStatus, SLOTS, type AttendanceStatus, type ReportStatus, type Slot, type Times,
 } from '../lib/rules.ts';
 import { addDays, daysBetween, formatMinutes, localTime } from '../lib/time.ts';
 import type { FileRef } from '../lib/work.ts';
@@ -24,6 +24,8 @@ export async function getSettings(db: Db): Promise<Settings> {
 
 export type ReportInput = {
   slot: Slot; text: string; reason?: string;
+  /** For the CEO and Admin only. Left out: the saved note stays. Empty: it is removed. */
+  note?: string;
   /** Required for a new report. Left out in an edit: the first location stays. */
   location?: Point & { accuracyM?: number };
   /** Left out: the saved clients stay. */
@@ -44,7 +46,7 @@ export async function submitReport(
   const [existing] = await db.select().from(dailyReports).where(mine);
 
   if (!existing && isClosed(input.slot, times, now)) {
-    return { ok: false, error: `The morning report closed at ${formatMinutes(times.morningDeadline)}.` };
+    return { ok: false, error: `The ${input.slot} report closed at ${formatMinutes(closesAt(input.slot, times)!)}.` };
   }
   if (!existing && !input.location) return { ok: false, error: 'Add your location before submitting.' };
 
@@ -61,7 +63,7 @@ export async function submitReport(
       )).orderBy(desc(dailyReports.submittedAt));
     const usual = usualPlace(past);
     const away = usual ? distanceM(usual, input.location) : 0;
-    const different = usual !== null && away > USUAL_RADIUS_M;
+    const different = usual !== null && isElsewhere(away, input.location.accuracyM);
     const reason = input.reason?.trim() ?? '';
     if (different && reason.length < 5) {
       return { ok: false, needsReason: true, distanceKm: (away / 1000).toFixed(1), usualPlace: usual.place };
@@ -76,7 +78,7 @@ export async function submitReport(
 
   const clientIds = input.clients || !existing ? await resolveClients(db, input.clients ?? NO_CLIENTS) : existing.clientIds;
   if (!Array.isArray(clientIds)) return clientIds;
-  const changes = { text: input.text, clientIds, updatedAt: now };
+  const changes = { text: input.text, clientIds, updatedAt: now, ...(input.note !== undefined && { note: input.note.trim() || null }) };
   await together(db, [
     where ? db.insert(dailyReports).values({ staffId: viewer.id, day, slot: input.slot, submittedAt: now, ...changes, ...where })
       .onConflictDoUpdate({ target: [dailyReports.staffId, dailyReports.day, dailyReports.slot], set: { ...changes, ...where } })
@@ -104,9 +106,22 @@ async function recordAttendance(db: Db, staffId: string, day: string, times: Set
   }
 }
 
+/** After a report was deleted. */
+export async function attendanceAgain(db: Db, staffId: string, day: string, now: Date) {
+  const times = await getSettings(db);
+  const left = await db.select({ slot: dailyReports.slot, submittedAt: dailyReports.submittedAt }).from(dailyReports)
+    .where(and(eq(dailyReports.staffId, staffId), eq(dailyReports.day, day)));
+  // With no report left it is worked out when it is read, like for any day without one.
+  if (left.length && attendanceFor(day, left, times, now)) await recordAttendance(db, staffId, day, times, now);
+  else await db.delete(attendance).where(and(eq(attendance.staffId, staffId), eq(attendance.day, day)));
+}
+
 export type DayReport = {
-  slot: Slot; status: ReportStatus; text: string; submittedAt: Date | null; place: string; lat: number | null; lng: number | null;
+  /** null: not sent. */
+  id: string | null; slot: Slot; status: ReportStatus; text: string; submittedAt: Date | null; place: string; lat: number | null; lng: number | null; accuracyM: number | null;
   clientIds: string[]; clients: string[]; photos: FileRef[];
+  /** Empty for anyone but the writer, the CEO and Admin. */
+  note: string;
   /** Only CEO, COO and Admin receive this. */
   flag: { distanceKm: string; usualPlace: string; reason: string } | null;
 };
@@ -167,8 +182,8 @@ export async function loadDays(
         reports: SLOTS.map((slot, i) => {
           const r = sent[i];
           return {
-            slot, status: reportStatus(slot, day, r?.submittedAt ?? null, times, now),
-            text: r?.text ?? '', submittedAt: r?.submittedAt ?? null, place: r?.place ?? '', lat: r?.lat ?? null, lng: r?.lng ?? null,
+            id: r?.id ?? null, slot, status: reportStatus(slot, day, r?.submittedAt ?? null, times, now),
+            text: r?.text ?? '', note: seesReportNote(viewer, p.id) ? r?.note ?? '' : '', submittedAt: r?.submittedAt ?? null, place: r?.place ?? '', lat: r?.lat ?? null, lng: r?.lng ?? null, accuracyM: r?.accuracyM ?? null,
             clientIds: r?.clientIds ?? [], clients: names(r?.clientIds ?? []), photos: r ? photos.get(r.id) ?? [] : [],
             flag: r?.differentLocation && seesLocationFlag(viewer.role)
               ? { distanceKm: ((r.distanceM ?? 0) / 1000).toFixed(1), usualPlace: r.usualPlace ?? '', reason: r.locationReason ?? '' }
@@ -225,9 +240,9 @@ export async function mayOpen(db: Db, viewer: Viewer, staffId: string): Promise<
 
 export async function saveSettings(db: Db, viewer: Viewer, times: Times): Promise<{ ok: true } | Fail> {
   if (!isTop(viewer.role)) return { ok: false, error: 'You are not allowed to do this.' };
-  const { attendanceCutoff: a, morningDeadline: m, afternoonDeadline: f, closingDeadline: c, lateGrace: g } = times;
-  if (!(a <= m && m < f && f + g < c && c + g < 1440)) {
-    return { ok: false, error: 'The times must follow each other: morning on time, morning closes, afternoon, closing, all before midnight.' };
+  const { attendanceCutoff: a, morningCloses: m, afternoonDeadline: f, closingDeadline: c, closingCloses: k, lateGrace: g } = times;
+  if (!(a <= m && m <= f && a < f && f <= c && c + g <= k && k < 1440)) {
+    return { ok: false, error: 'The times must follow each other: morning on time, morning closes, afternoon, closing on time (with the late grace), closing closes, all before midnight.' };
   }
   await db.update(settings).set(times);
   return { ok: true };

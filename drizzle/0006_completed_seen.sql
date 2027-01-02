@@ -1,0 +1,1 @@
+ALTER TABLE "staff" ADD COLUMN "completed_seen_at" timestamp with time zone;

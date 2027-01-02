@@ -1,14 +1,15 @@
 import { asc, eq, and } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { departments, staff } from '../db/schema.ts';
-import { seesAdvances, seesEveryone, type Viewer } from '../lib/roles.ts';
+import { seesEveryone, seesMoney, type Viewer } from '../lib/roles.ts';
 import { SLOTS, type ReportStatus } from '../lib/rules.ts';
 import { formatDay, formatTime, localTime } from '../lib/time.ts';
 import { ADVANCE_KIND_NAME, ADVANCE_STATUS_NAME, CATEGORY_NAME, EXPENSE_TYPE_NAME, PRIORITY_NAME, TASK_STATUS_NAME } from '../lib/work.ts';
+import type { RecordKind } from './delete.ts';
 import { listAdvances, listExpenses, type Range } from './money.ts';
 import { departmentHeads, headNames } from './people.ts';
 import { loadDays, staffScope } from './reports.ts';
-import { isFor, notesBetween, tasksBetween, type TaskView } from './tasks.ts';
+import { isFor, notesBetween, tasksBetween, tasksOf, type TaskView } from './tasks.ts';
 
 export const REPORT_TABS = ['overview', 'reports', 'expenses', 'clients', 'tasks', 'communication'] as const;
 export type ReportTab = (typeof REPORT_TABS)[number];
@@ -20,7 +21,7 @@ export type Cell = string | number;
 /** One table, used by the screen, the Excel file and the print page. Money columns hold rupees. */
 export type Table = {
   name: string; columns: { name: string; money?: boolean }[];
-  rows: { cells: Cell[]; day?: { staffId: string; day: string }; alert?: boolean }[];
+  rows: { cells: Cell[]; day?: { staffId: string; day: string }; alert?: boolean; /** What the CEO deletes with this row. */ record?: { kind: RecordKind; id: string; name: string } }[];
   /** On screen and in print the rows sit under a heading for each value of the first column, which is left out of the rows. Excel keeps the column. */
   group?: boolean;
 };
@@ -38,7 +39,7 @@ export async function loadPersonDay(db: Db, viewer: Viewer, person: { id: string
   const [tasks, expenses] = await Promise.all([
     tasksBetween(db, viewer, day, day), listExpenses(db, viewer, { from: day, to: day, staffId: person.id }),
   ]);
-  return { tasks: tasks.filter((t) => isFor(person, t)), expenses };
+  return { tasks: tasksOf(person, tasks), expenses };
 }
 
 /** Everything the report tabs are made of, read once and already limited to what the viewer may see. */
@@ -51,10 +52,12 @@ export async function loadReport(db: Db, viewer: Viewer, q: Range, now: Date) {
   ]);
   const people = everyone.filter((p) => (!q.staffId || p.id === q.staffId) && (!q.departmentId || p.departmentId === q.departmentId));
   const narrowed = Boolean(q.staffId || q.departmentId);
-  const tasks = !narrowed && seesEveryone(viewer.role) ? allTasks : allTasks.filter((t) => people.some((p) => isFor(p, t)));
+  // For one person their own status counts, otherwise that of the task as a whole.
+  const tasks = q.staffId ? people.flatMap((p) => tasksOf(p, allTasks))
+    : !narrowed && seesEveryone(viewer.role) ? allTasks : allTasks.filter((t) => people.some((p) => isFor(p, t)));
   const inScope = new Set(people.map((p) => p.id));
   return {
-    days, tasks, expenses, advances, people, heads, showAdvance: seesAdvances(viewer.role),
+    days, tasks, expenses, advances, people, heads, /** Without it `expenses` and `advances` hold only the viewer's own, so totals of them are left out. */ showMoney: seesMoney(viewer.role),
     notes: allNotes.filter((n) => inScope.has(n.authorId)),
   };
 }
@@ -79,7 +82,7 @@ export function overview(d: ReportData) {
   const rows = d.people.map((p) => ({
     ...p, idle: !seen.has(p.id) && !(p.active && d.tasks.some((t) => isFor(p, t))),
     ...count({
-      days: d.days.filter((x) => x.staff.id === p.id), tasks: d.tasks.filter((t) => isFor(p, t)),
+      days: d.days.filter((x) => x.staff.id === p.id), tasks: tasksOf(p, d.tasks),
       expenses: d.expenses.filter((e) => e.staffId === p.id), advances: d.advances.filter((a) => a.staffId === p.id),
     }),
   }));
@@ -89,25 +92,30 @@ export function overview(d: ReportData) {
 export const buildTables = async (db: Db, viewer: Viewer, tab: ReportTab, q: Range, now: Date) => tablesFor(await loadReport(db, viewer, q, now), tab);
 
 export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
-  const { days, tasks, expenses, advances, showAdvance } = data;
+  const { days, tasks, expenses, advances, showMoney } = data;
   const done = (list: TaskView[]) => `${list.filter((t) => t.status === 'completed').length} of ${list.length}`;
   const spent = (list: typeof expenses) => sum(list, (e) => e.amountPaise) / 100;
+
+  const taskStatus = (t: TaskView) => {
+    const all = t.people.filter((p) => p.active);
+    return `${TASK_STATUS_NAME[t.status]}${all.length > 1 ? ` · ${all.filter((p) => p.status === 'completed').length} of ${all.length} done` : ''}`;
+  };
 
   switch (tab) {
     case 'overview':
       return [{
         name: 'Overview',
-        columns: cols('Staff', 'Department', 'Head of Department', 'On time', 'Late', 'Missed', 'Tasks done', 'Expense ₹', 'No bill', ...(showAdvance ? ['Advance ₹'] : [])),
+        columns: cols('Staff', 'Department', 'Head of Department', 'On time', 'Late', 'Missed', 'Tasks done', ...(showMoney ? ['Expense ₹', 'No bill', 'Advance ₹'] : [])),
         rows: overview(data).rows.filter((p) => !p.idle).map((p) => ({
           cells: [
-            p.name, p.department ?? '', headNames(data.heads, p.departmentId), p.onTime, p.late, p.missed, `${p.done} of ${p.tasks}`, p.spent / 100, p.noBill,
-            ...(showAdvance ? [p.advance / 100] : []),
+            p.name, p.department ?? '', headNames(data.heads, p.departmentId), p.onTime, p.late, p.missed, `${p.done} of ${p.tasks}`,
+            ...(showMoney ? [p.spent / 100, p.noBill, p.advance / 100] : []),
           ],
         })),
       }];
     case 'reports':
       return [{
-        name: 'Daily Reports', group: true, columns: cols('Date', 'Staff', 'Morning', 'Afternoon', 'Closing', 'Tasks done', 'Expense ₹'),
+        name: 'Daily Reports', group: true, columns: cols('Date', 'Staff', 'Morning', 'Afternoon', 'Closing', 'Tasks done', ...(showMoney ? ['Expense ₹'] : [])),
         rows: days.map((d) => ({
           day: { staffId: d.staff.id, day: d.day }, alert: d.reports.some((r) => r.flag),
           cells: [
@@ -116,8 +124,8 @@ export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
               const r = d.reports.find((x) => x.slot === s)!;
               return `${REPORT_WORD[r.status]}${r.submittedAt ? ` ${formatTime(r.submittedAt)}` : ''}${r.flag ? ' · Different location' : ''}`;
             }),
-            done(tasks.filter((t) => t.day === d.day && isFor(d.staff, t))),
-            spent(expenses.filter((e) => e.staffId === d.staff.id && e.day === d.day)),
+            done(tasksOf(d.staff, tasks.filter((t) => t.day === d.day))),
+            ...(showMoney ? [spent(expenses.filter((e) => e.staffId === d.staff.id && e.day === d.day))] : []),
           ],
         })),
       }];
@@ -125,20 +133,22 @@ export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
       return [{
         name: 'Tasks', columns: cols('Date', 'Task', 'Assigned to', 'Assigned by', 'Priority', 'Status', 'Due', 'Clients'),
         rows: tasks.map((t) => ({
-          alert: t.status === 'blocked',
-          cells: [formatDay(t.day), t.title, t.target, t.createdBy, PRIORITY_NAME[t.priority], TASK_STATUS_NAME[t.status], t.dueDay ? formatDay(t.dueDay) : '', t.clients.join(', ')],
+          alert: t.status === 'blocked', record: { kind: 'task', id: t.id, name: t.title },
+          cells: [formatDay(t.day), t.title, t.target, t.createdBy, PRIORITY_NAME[t.priority], taskStatus(t), t.dueDay ? formatDay(t.dueDay) : '', t.clients.join(', ')],
         })),
       }];
     case 'expenses':
+      if (!showMoney) return [];
       return [{
         name: 'Expenses', columns: cols('Date', 'Staff', 'For', 'Type', 'Details', 'Amount ₹', 'Bill'),
         rows: expenses.map((e) => ({
-          day: { staffId: e.staffId, day: e.day }, alert: !e.bill,
+          day: { staffId: e.staffId, day: e.day }, alert: !e.bill, record: { kind: 'expense', id: e.id, name: e.details },
           cells: [formatDay(e.day), e.staff, e.client ? `Client: ${e.client}` : CATEGORY_NAME[e.category], EXPENSE_TYPE_NAME[e.type], e.details, e.amountPaise / 100, e.bill ? 'Yes' : 'Missing'],
         })),
       }, {
-        name: 'Advances', columns: cols('Date', 'Staff', 'Kind', 'Reason', 'Amount ₹', 'Status', 'Decided by'),
+        name: 'Advances', columns: cols('Date', 'Staff', 'Kind', 'Purpose', 'Amount ₹', 'Status', 'Decided by'),
         rows: advances.map((a) => ({
+          record: { kind: 'advance', id: a.id, name: a.reason },
           cells: [formatDay(a.day), a.staff, ADVANCE_KIND_NAME[a.kind], a.reason, a.amountPaise / 100, ADVANCE_STATUS_NAME[a.status], a.decidedByName ?? ''],
         })),
       }];
@@ -147,17 +157,17 @@ export function tablesFor(data: ReportData, tab: ReportTab): Table[] {
         name: 'Communication', columns: cols('Date', 'Time', 'From', 'Task', 'Message', 'Read by'),
         rows: data.notes
           .sort((a, b) => b.at.getTime() - a.at.getTime())
-          .map((n) => ({ cells: [formatDay(localTime(n.at).day), formatTime(n.at), n.author, n.task, n.text, n.private ? 'Chosen people' : 'Everyone on the task'] })),
+          .map((n) => ({ record: { kind: 'note', id: n.id, name: n.text }, cells: [formatDay(localTime(n.at).day), formatTime(n.at), n.author, n.task, n.text, n.private ? 'Chosen people' : 'Everyone on the task'] })),
       }];
     case 'clients': {
       const reports = days.flatMap((d) => d.reports);
       const names = [...new Set([
-        ...reports.flatMap((r) => r.clients), ...tasks.flatMap((t) => t.clients), ...expenses.flatMap((e) => e.client ?? []),
+        ...reports.flatMap((r) => r.clients), ...tasks.flatMap((t) => t.clients), ...(showMoney ? expenses.flatMap((e) => e.client ?? []) : []),
       ])].sort((a, b) => a.localeCompare(b));
       return [{
-        name: 'Clients', columns: cols('Client', 'Reports', 'Tasks done', 'Expense ₹'),
+        name: 'Clients', columns: cols('Client', 'Reports', 'Tasks done', ...(showMoney ? ['Expense ₹'] : [])),
         rows: names.map((n) => ({
-          cells: [n, reports.filter((r) => r.clients.includes(n)).length, done(tasks.filter((t) => t.clients.includes(n))), spent(expenses.filter((e) => e.client === n))],
+          cells: [n, reports.filter((r) => r.clients.includes(n)).length, done(tasks.filter((t) => t.clients.includes(n))), ...(showMoney ? [spent(expenses.filter((e) => e.client === n))] : [])],
         })),
       }];
     }

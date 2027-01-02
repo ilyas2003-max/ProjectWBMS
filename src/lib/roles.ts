@@ -18,21 +18,32 @@ export function canSee(v: Viewer, p: Person): boolean {
 }
 
 export const seesLocationFlag = (r: Role) => isTop(r);
+/** The private note in a daily report: its writer, the CEO and Admin. Not the COO, Finance or managers. */
+export const seesReportNote = (v: Viewer, staffId: string) => v.role === 'ceo' || v.role === 'admin' || v.id === staffId;
 const reviewsAttendance = (r: Role) => r === 'finance' || r === 'ceo' || r === 'coo';
 export const canVerify = (v: Viewer, staffId: string) => reviewsAttendance(v.role) && v.id !== staffId;
 export const canUseComments = (v: Viewer, staffId: string) => reviewsAttendance(v.role) || v.id === staffId;
 
-/** Finance, CEO and COO decide advances. Admin sees them in the reports but cannot decide them. */
-export const seesAdvances = (r: Role) => reviewsAttendance(r) || r === 'admin';
-export const canDecideAdvance = (v: Viewer, staffId: string) => reviewsAttendance(v.role) && v.id !== staffId;
-/** Gives one task to several people and departments at once. */
-export const assignsMany = (r: Role) => r === 'ceo' || r === 'admin';
+/** Other people's expenses, bills and advances. Finance needs them to decide advances and for the accounts. Everyone else, managers and the COO too, sees only their own. */
+export const seesMoney = (r: Role) => r === 'ceo' || r === 'admin' || r === 'finance';
+/** Finance and the CEO decide advances. Admin sees them but cannot decide them. */
+export const canDecideAdvance = (v: Viewer, staffId: string) => (v.role === 'finance' || v.role === 'ceo') && v.id !== staffId;
 /** The CEO does not send daily reports. */
 export const sendsReports = (r: Role) => r !== 'ceo';
-export const canRecordVoice = (r: Role) => r === 'ceo' || r === 'coo';
+export const canRecordVoice = (r: Role) => r === 'ceo';
 
-/** Admin, CEO and COO have the same rights here: every account, theirs included, departments and report times. */
+/** Accounts, departments and report times. A CEO's account is for a CEO only: see mayManageCeo in server/people.ts. */
 export const managesStaff = (r: Role) => isTop(r);
+/** The CEO deletes anything. Admin deletes only accounts, not even own tasks or expenses. Everyone else only what is theirs. */
+export const deletesAnything = (r: Role) => r === 'ceo';
+export const deletesOwn = (r: Role) => r !== 'admin';
+export const deletesStaff = (r: Role) => r === 'admin' || r === 'ceo';
+export const seesExpenseOverview = (r: Role) => r === 'admin' || r === 'ceo';
+/** The accounts page: advances against expenses, for everyone. */
+export const seesAccounts = (r: Role) => r === 'finance' || r === 'ceo';
+/** Gets the message that a task is completed for every task, not only for the ones they gave. */
+export const toldOfEveryTask = (r: Role) => r === 'ceo';
+export const seesTaskUpdates = (r: Role) => r === 'admin' || r === 'ceo';
 export const seesLogins = (r: Role) => r === 'admin' || r === 'ceo';
 
 export const homeFor = (r: Role) => (r === 'admin' ? '/staff' : isTop(r) ? '/team' : '/report');

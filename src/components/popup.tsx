@@ -10,9 +10,9 @@ export function Popup({ back, label, children }: { back: string; label: string; 
   const router = useRouter();
   useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} aria-label={label} onClose={() => router.replace(back, { scroll: false })} onClick={(e) => { if (e.target === ref.current) ref.current.close(); }}
+    <dialog ref={ref} aria-label={label} onClose={(e) => { if (e.target === ref.current) router.replace(back, { scroll: false }); /* not for a dialog inside it */ }} onClick={(e) => { if (e.target === ref.current) ref.current.close(); }}
       className="m-auto max-h-[90dvh] w-[min(36rem,calc(100vw-1.5rem))] rounded-2xl shadow-xl backdrop:bg-black/50">
-      <div className="p-5"><button className="float-right -mt-2 -mr-2 p-2" aria-label="Close" onClick={() => ref.current?.close()}><X className="size-5" aria-hidden /></button>{children}</div>
+      <div className="p-4 sm:p-5"><button className="float-right -mt-3 -mr-3 p-3" aria-label="Close" onClick={() => ref.current?.close()}><X className="size-5" aria-hidden /></button>{children}</div>
     </dialog>
   );
 }

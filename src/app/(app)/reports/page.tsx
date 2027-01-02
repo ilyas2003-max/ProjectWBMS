@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Download } from 'lucide-react';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { AutoForm } from '@/components/auto-form.tsx';
 import { DateChips } from '@/components/date-chips.tsx';
@@ -14,7 +14,7 @@ import { PageTitle } from '@/components/page-title.tsx';
 import { Popup } from '@/components/popup.tsx';
 import { ReportTabs } from '@/components/report-tabs.tsx';
 import { getDb } from '@/db/index.ts';
-import { seesEveryone, seesTeam } from '@/lib/roles.ts';
+import { deletesAnything, seesEveryone, seesMoney, seesTeam } from '@/lib/roles.ts';
 import { isDay, localTime } from '@/lib/time.ts';
 import { filterQuery, formatRange, MAX_DAYS, readFilter, type Preset } from '@/server/filter.ts';
 import { listDepartments } from '@/server/people.ts';
@@ -32,6 +32,8 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
   const now = new Date();
   const today = localTime(now).day;
   const f = readFilter(q, today);
+  const money = seesMoney(viewer.role);
+  if (f.tab === 'expenses' && !money) redirect(`/reports?${filterQuery({ ...f, tab: 'overview' })}`);
   const [data, people, departments] = await Promise.all([
     loadReport(db, viewer, f, now), peopleInScope(db, viewer), listDepartments(db),
   ]);
@@ -42,7 +44,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
   const range = (preset: Preset) => `/reports?${filterQuery(f, { range: preset, ...(preset === 'custom' ? { from: f.from, to: f.to } : {}) })}`;
   return (
     <>
-      <PageTitle title="DWMS Reports" note={<Link href={`/overview?from=${today.slice(0, 7)}-01&to=${today}`} className="underline">My own page</Link>}>
+      <PageTitle title="DWMS Reports" note={<Link href={`/overview?from=${today.slice(0, 7)}-01&to=${today}`} className="tap underline">My own page</Link>}>
         <p className="text-right text-sm text-gray-600">{formatRange(f)}{f.cut && <span className="block text-xs text-amber-800">Shortened: at most {MAX_DAYS} days at a time.</span>}</p>
       </PageTitle>
       <DateChips on={f.preset} href={range} />
@@ -55,9 +57,9 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
         </AutoForm>
         <a className="btn w-full sm:w-auto" href={`/reports/export?${filterQuery(f, { full: '1' })}`}><Download className="size-4" aria-hidden />Download Full Report</a>
       </div>
-      <ReportTabs on={f.tab} query={query} />
+      <ReportTabs on={f.tab} query={query} money={money} />
       {f.tab === 'overview' ? (
-        <OverviewReport data={overview(data)} heads={data.heads} showAdvance={data.showAdvance} showIdle={q.idle === '1'}
+        <OverviewReport data={overview(data)} heads={data.heads} showMoney={money} showIdle={q.idle === '1'}
           idleLink={`/reports?${filterQuery(f, q.idle === '1' ? {} : { idle: '1' })}`} excelLink={`/reports/export?${query}`} pdfLink={`/print?${query}`}
           staffLink={(id) => `/reports/staff/${id}?${filterQuery({ ...f, staffId: undefined, departmentId: undefined })}`} />
       ) : (
@@ -69,7 +71,7 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
                 {i === 0 && <p className="flex gap-2"><a className="chip font-semibold text-black" href={`/reports/export?${query}`}><Download className="size-3.5" aria-hidden />Excel</a><a className="chip font-semibold text-black" href={`/print?${query}`} target="_blank">PDF</a></p>}
               </div>
               {f.tab === 'reports' ? <DailyReportsList data={data} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />
-                : <DataTable table={t} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />}
+                : <DataTable table={t} mayDelete={deletesAnything(viewer.role)} dayLink={(d) => `/reports?${filterQuery(f, { open: d.staffId, day: d.day })}`} />}
             </section>
           ))}
         </div>

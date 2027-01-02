@@ -19,6 +19,7 @@ export default async function PrintPage({ searchParams }: PageProps<'/print'>) {
   const now = new Date();
   const f = readFilter(await searchParams, localTime(now).day);
   const [tables, title] = await Promise.all([buildTables(db, viewer, f.tab, f, now), describeFilter(db, viewer, f)]);
+  if (!tables.length) notFound();
   return (
     <main className="p-6 print:p-0">
       <PrintNow />

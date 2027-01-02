@@ -5,7 +5,7 @@ export type Slot = (typeof SLOTS)[number];
 export const SLOT_NAME: Record<Slot, string> = { morning: 'Morning', afternoon: 'Afternoon', closing: 'Closing' };
 
 export type Times = {
-  attendanceCutoff: number; morningDeadline: number; afternoonDeadline: number; closingDeadline: number;
+  attendanceCutoff: number; morningCloses: number; afternoonDeadline: number; closingDeadline: number; closingCloses: number;
   lateGrace: number;
 };
 export type AttendanceStatus = 'full' | 'half' | 'absent';
@@ -16,6 +16,10 @@ export function onTimeLimit(slot: Slot, t: Times): number {
   return { morning: t.attendanceCutoff, afternoon: t.afternoonDeadline + t.lateGrace, closing: t.closingDeadline + t.lateGrace }[slot];
 }
 
+/** From this minute a first report is refused. Until then a missing one is still awaited. The afternoon report has none:
+ * it counts as missed from its on-time limit, but is accepted late until midnight. */
+export const closesAt = (slot: Slot, t: Times): number | null => ({ morning: t.morningCloses, afternoon: null, closing: t.closingCloses })[slot];
+
 /** Worked out when it is shown, never stored. */
 export function reportStatus(slot: Slot, day: string, submittedAt: Date | null, t: Times, now: Date): ReportStatus {
   if (submittedAt) {
@@ -24,14 +28,14 @@ export function reportStatus(slot: Slot, day: string, submittedAt: Date | null, 
   }
   const n = localTime(now);
   if (n.day !== day) return n.day > day ? 'missed' : 'waiting';
-  // The morning report can still come in, late, until its own deadline.
-  const over = slot === 'morning' ? t.morningDeadline : onTimeLimit(slot, t);
+  // Morning and closing can still come in, late, until they close.
+  const over = closesAt(slot, t) ?? onTimeLimit(slot, t);
   return n.minutes >= over ? 'missed' : 'waiting';
 }
 
-/** Only a first morning report is ever refused; afternoon and closing are accepted late until midnight. */
 export function isClosed(slot: Slot, t: Times, now: Date): boolean {
-  return slot === 'morning' && localTime(now).minutes >= t.morningDeadline;
+  const end = closesAt(slot, t);
+  return end !== null && localTime(now).minutes >= end;
 }
 
 /** null: too early to say (no morning report yet, and there is still time to send it). */

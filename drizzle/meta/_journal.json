@@ -1,26 +1,61 @@
 {
   "version": "7",
-  "dialect": "sqlite",
+  "dialect": "postgresql",
   "entries": [
     {
       "idx": 0,
-      "version": "6",
-      "when": 1798627913792,
+      "version": "7",
+      "when": 1798707928208,
       "tag": "0000_init",
       "breakpoints": true
     },
     {
       "idx": 1,
-      "version": "6",
-      "when": 1798697118852,
-      "tag": "0001_task_targets",
+      "version": "7",
+      "when": 1798869590592,
+      "tag": "0001_report_times",
       "breakpoints": true
     },
     {
       "idx": 2,
-      "version": "6",
-      "when": 1798697346986,
-      "tag": "0002_client_phone",
+      "version": "7",
+      "when": 1798869797926,
+      "tag": "0002_designation_and_morning",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798871080163,
+      "tag": "0003_task_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798871494017,
+      "tag": "0004_report_note",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798873798859,
+      "tag": "0005_task_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798880277575,
+      "tag": "0006_completed_seen",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798882503835,
+      "tag": "0007_morning_closes",
       "breakpoints": true
     }
   ]

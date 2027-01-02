@@ -7,7 +7,7 @@ import { useSend } from '@/components/use-send.ts';
 import { ROLE_NAME, type Role } from '@/lib/roles.ts';
 import type { Times } from '@/lib/rules.ts';
 
-type Person = { id: string; name: string; phone: string; role: Role; departmentId: string | null; active: boolean };
+type Person = { id: string; name: string; phone: string; role: Role; designation: string | null; departmentId: string | null; active: boolean };
 type Entered = { state: FormState; form: FormData | null };
 
 export function PersonForm({ person, roles, departments }: { person?: Person; roles: Role[]; departments: { id: string; name: string }[] }) {
@@ -22,6 +22,7 @@ export function PersonForm({ person, roles, departments }: { person?: Person; ro
       <input type="hidden" name="id" value={person?.id ?? ''} />
       <label><span className="label">Name</span><input className="input" name="name" required maxLength={100} defaultValue={was('name', person?.name ?? '')} /></label>
       <label><span className="label">Phone</span><input className="input" name="phone" type="tel" required defaultValue={was('phone', person?.phone ?? '')} /></label>
+      <label className="sm:col-span-2"><span className="label">Designation</span><input className="input" name="designation" maxLength={100} placeholder="For example Site Engineer" defaultValue={was('designation', person?.designation ?? '')} /></label>
       <label><span className="label">Role</span>
         <select key={was('role', person?.role ?? 'staff')} className="input" name="role" defaultValue={was('role', person?.role ?? 'staff')}>{roles.map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}</select></label>
       <label><span className="label">Department</span>
@@ -48,7 +49,8 @@ export function DepartmentForm() {
 }
 
 const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-const TIMES = [['attendanceCutoff', 'Morning report'], ['morningDeadline', 'Morning report closes'], ['afternoonDeadline', 'Afternoon report'], ['closingDeadline', 'Closing report']] as const;
+const TIMES = [['attendanceCutoff', 'Morning report, on time before'], ['morningCloses', 'Morning report closes'], ['afternoonDeadline', 'Afternoon report, on time before'],
+  ['closingDeadline', 'Closing report, on time before'], ['closingCloses', 'Closing report closes']] as const;
 
 export function TimesForm({ times }: { times: Times }) {
   const { onSubmit, pending, error } = useSend();

@@ -1,0 +1,1 @@
+ALTER TABLE "settings" ADD COLUMN "morning_closes" integer DEFAULT 780 NOT NULL;

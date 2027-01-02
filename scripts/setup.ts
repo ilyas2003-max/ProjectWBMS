@@ -1,8 +1,8 @@
 // Prepares the database: creates or updates the tables, then the first Admin account. The Admin adds everyone else.
 //   npm run db:setup            asks for the Admin's name, phone and PIN
 //   npm run db:setup -- --demo  sample staff and reports, only for the database on this computer
-//   npm run db:setup:online     the same as the first, for the database of the live site
-import { execFileSync } from 'node:child_process';
+// It is the database the app uses: Supabase when DATABASE_URL is set in .env, otherwise the one on this computer.
+// Stop "npm run dev" first when using the one on this computer: only one program can open it.
 import { createInterface } from 'node:readline/promises';
 import { openLocal } from '../src/db/local.ts';
 import { departments, settings, staff } from '../src/db/schema.ts';
@@ -10,15 +10,16 @@ import { hashPin, isPin, normalPhone } from '../src/lib/pin.ts';
 import type { Role, Viewer } from '../src/lib/roles.ts';
 import { addDays, localTime } from '../src/lib/time.ts';
 import { submitReport } from '../src/server/reports.ts';
+import { openSupabase } from './supabase.ts';
 
 const today = localTime(new Date()).day;
-if (process.argv.includes('--online')) {
-  await setUpOnline();
-  process.exit();
-}
-
 const demo = process.argv.includes('--demo');
-const { db, migrate, close } = openLocal();
+const online = Boolean(process.env.DATABASE_URL); // .env is read by supabase.ts
+if (demo && online) {
+  console.error('Demo data is only for the database on this computer, but DATABASE_URL is set in .env.');
+  process.exit(1);
+}
+const { db, migrate, close } = online ? await openSupabase() : openLocal();
 try {
   await migrate();
   const people = await db.select({ id: staff.id }).from(staff).limit(1);
@@ -31,7 +32,7 @@ try {
     console.log('Ready. Start the app with: npm run dev');
   }
 } finally {
-  close();
+  await close();
 }
 
 async function askAdmin() {
@@ -42,19 +43,6 @@ async function askAdmin() {
   ask.close();
   if (!name || !phone || !isPin(pin)) throw new Error('Not saved: a name, a 10-digit phone and a 4-digit PIN are needed.');
   return { name, phone, pinHash: await hashPin(pin) };
-}
-
-/** Through Wrangler, which is signed in to the Cloudflare account. Never touches a site that already has accounts. */
-async function setUpOnline() {
-  const wrangler = (...args: string[]) => execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-  const query = (command: string) => JSON.parse(wrangler('execute', 'dwms', '--remote', '--json', '--command', command))[0].results;
-  wrangler('migrations', 'apply', 'dwms', '--remote');
-  query(`insert into settings (go_live) values ('${today}') on conflict do nothing`);
-  if (query('select 1 from staff limit 1').length) return console.log('Tables are up to date. Accounts already exist, so nothing was added.');
-  const { name, phone, pinHash } = await askAdmin();
-  query(`insert into staff (id, name, phone, pin_hash, role, created_at)
-    values ('${crypto.randomUUID()}', '${name.replaceAll("'", "''")}', '${phone}', '${pinHash}', 'admin', ${Date.now()})`);
-  console.log('Ready. This Admin can now log in to the live site.');
 }
 
 async function addDemo() {
@@ -86,7 +74,7 @@ async function addDemo() {
       if ((back + i) % 6 === 0) continue;
       await send('morning', morning, 'Plan for today: follow up open quotations and visit one client.');
       await send('afternoon', '17:20', 'Met the client and shared the revised quotation.', away ? visit : office);
-      if ((back + i) % 3) await send('closing', '20:45', 'Two tasks finished. One quotation is pending for tomorrow.');
+      if ((back + i) % 3) await send('closing', '17:50', 'Two tasks finished. One quotation is pending for tomorrow.');
     }
   }
   console.log('Demo data added. Sign in with 9000000006 (Admin), 9000000001 (CEO), 9000000002 (Finance), 9000000003 (Manager) or 9000000004 (Staff). PIN 1234.');

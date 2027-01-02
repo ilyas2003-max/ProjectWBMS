@@ -2,6 +2,10 @@ export type Point = { lat: number; lng: number };
 
 export const USUAL_RADIUS_M = 2000;
 export const USUAL_DAYS = 60;
+/** How far a location may be off is taken from the distance, up to this much: without GPS a phone or computer can be kilometres wrong. */
+const MAX_ERROR_M = 5000;
+/** Over 2 km from the usual place, even if the location is as far off as the device says it may be. */
+export const isElsewhere = (awayM: number, accuracyM = 0) => awayM - Math.min(accuracyM, MAX_ERROR_M) > USUAL_RADIUS_M;
 
 export function distanceM(a: Point, b: Point): number {
   const rad = Math.PI / 180;

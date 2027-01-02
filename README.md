@@ -2,7 +2,8 @@
 
 Daily Work Management System. Staff work their tasks, send three timed reports a day with their location, and add expenses and
 advance requests. CEO, COO, Admin, Finance and managers read it all under Overview,
-and can download it as Excel or PDF.
+and can download it as Excel or PDF. Other people's expenses and advances are shown only to the CEO, Admin and Finance.
+Only the CEO can send voice notes.
 
 ## Start on this computer
 
@@ -11,18 +12,27 @@ and can download it as Excel or PDF.
     npm run dev                   # http://localhost:5180
 
 For real use run `npm run db:setup` without `--demo`: it asks for the Admin's name, phone and PIN. The Admin adds everyone else,
-the CEO included, and sets departments and report times on the Staff page. The data is kept in the folder `.data` on this computer
-(`dwms.db` and `files/`), separate from the live site. New tables are added by themselves when the app starts.
+the first CEO included, and sets departments and report times on the Staff page. Once there is a CEO, only a CEO can change a CEO's
+account or make someone CEO. If the CEO forgets the PIN, run `npm run ceo:pin` on this computer. The CEO can delete
+anything, also an account with all its records. Admin can delete only accounts that have no records yet (otherwise switch them off).
+Everyone else deletes only the tasks they gave and their own expenses of today. The data is kept in the folder `.data` on this computer
+(`postgres/` and `files/`), separate from the live site, and new tables are added by themselves when the app starts. Only one program
+can open it, so stop `npm run dev` before `npm run db:setup`.
 
-## Online (Cloudflare)
+If the Supabase values are filled in in `.env`, the app on this computer uses Supabase instead: the same data as the live site.
 
-Everything runs on Cloudflare (`wrangler.jsonc`): the app on Workers, the data in the D1 database `dwms`, uploads in KV.
+## Online (Supabase and Cloudflare)
 
-- `npm run deploy` puts the current version online. It first adds new tables from `drizzle/` to the online database.
-- `npm run db:setup:online` makes the first Admin of an empty database.
+The data is in a Supabase PostgreSQL database and uploads are in a private Supabase Storage bucket. The app itself runs on
+Cloudflare Workers (`wrangler.jsonc`). Copy `.env.example` to `.env` and fill in the Supabase values, then:
 
-In another Cloudflare account, first run `npx wrangler d1 create dwms` and `npx wrangler kv namespace create dwms-files`, and put
-the two ids in `wrangler.jsonc`.
+- `npm run db:setup` makes the tables, the bucket and the first Admin of an empty database.
+- `npm run deploy` adds new tables from `drizzle/` to Supabase, then puts the current version online. The keys go to Cloudflare as
+  encrypted secrets, not in the code.
+- `npm run db:move -- online` copies the data from before Supabase (Cloudflare D1 and KV), once, into an empty Supabase database.
+
+Every table has row level security without rules, so Supabase's public web address for tables shows nothing. Keep it on for new
+tables (`.enableRLS()` in `src/db/schema.ts`). Supabase pauses free projects that are not used for about a week.
 
 ## Where things are
 

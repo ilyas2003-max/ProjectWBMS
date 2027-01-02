@@ -1,7 +1,10 @@
 @import 'tailwindcss';
 
 @layer base {
-  body { @apply bg-white text-black antialiased; }
+  /* So a field reached with the keyboard is not under the header or the menu at the bottom. */
+  html { scroll-padding: 5rem 0 6rem; }
+  /* Beside the camera cut-out when a phone is held sideways. */
+  body { @apply bg-white text-black antialiased; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   button:not(:disabled), select, summary { cursor: pointer; }
   :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 }
@@ -18,8 +21,8 @@
   /* A select that still shows its "Select ..." line looks like a placeholder. */
   select.hint:has(option[value='']:checked) { @apply text-gray-500; }
   select.hint option { @apply text-black; }
-  .chip { @apply inline-flex whitespace-nowrap min-h-8 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-black disabled:opacity-60; }
-  .icon-btn { @apply inline-flex h-10 w-9 shrink-0 items-center justify-center rounded-xl text-black hover:bg-gray-100 disabled:opacity-40; }
+  .chip { @apply inline-flex whitespace-nowrap min-h-10 sm:min-h-8 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-black disabled:opacity-60; }
+  .icon-btn { @apply inline-flex h-11 w-10 sm:h-10 sm:w-9 shrink-0 items-center justify-center rounded-xl text-black hover:bg-gray-100 disabled:opacity-40; }
   .card { @apply rounded-xl border border-gray-200 bg-white; }
   .section-title { @apply text-base font-bold; }
   /* <details>: the same arrow everywhere instead of the browser's triangle. */
@@ -29,8 +32,32 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
   .fold[open] > summary::after { @apply rotate-180; }
+  /* A small link or button that is easy to tap: on phones the area around it counts too, without moving anything. */
+  .tap { @apply relative max-sm:after:absolute max-sm:after:-inset-x-2 max-sm:after:-inset-y-3 max-sm:after:content-['']; }
+  /* A line with a tick box in a list. */
+  .tick { @apply flex min-h-11 items-center gap-2.5 text-sm sm:min-h-0 sm:gap-2 sm:py-1 [&>input]:size-5 [&>input]:shrink-0 [&>input]:accent-black sm:[&>input]:size-4; }
+  /* Tablets used with a finger. Under 16 px, an iPad also zooms in on the field. */
+  @media (width >= 40rem) and (pointer: coarse) {
+    .chip { @apply min-h-10; }
+    .input, select { @apply text-base; }
+    .tap { @apply relative after:absolute after:-inset-x-2 after:-inset-y-3 after:content-['']; }
+    .tick { @apply min-h-11; }
+  }
   .small-title { @apply mt-5 mb-2 text-xs font-bold tracking-wide text-gray-500 uppercase; }
   .label { @apply mb-1 block text-sm text-gray-600; }
+}
+
+/* On phones every row of a report table is a block of its own, with the column names inside it. */
+@media (width < 40rem) {
+  .stack, .stack tbody { display: block; }
+  .stack thead { @apply sr-only; }
+  .stack tr { @apply grid grid-cols-2 gap-x-3 gap-y-2.5 p-3; }
+  .stack td { @apply min-w-0 p-0 text-left text-[13px] wrap-anywhere whitespace-normal; }
+  .stack td::before { content: attr(data-name); @apply mb-0.5 block text-[11px] text-gray-500; }
+  .stack td:empty { display: none; }
+  .stack td.wide, .stack td:first-child, .stack th { grid-column: 1 / -1; }
+  .stack td:first-child { @apply text-sm font-semibold; }
+  .stack td:first-child::before { content: none; }
 }
 
 @page { size: A4 landscape; margin: 12mm; }

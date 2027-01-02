@@ -3,14 +3,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/client.ts';
 import { openLocal } from '../src/db/local.ts';
 import * as tables from '../src/db/schema.ts';
-import { attendance, dailyReports, departments, sessions, settings, staff } from '../src/db/schema.ts';
+import { departments, settings, staff } from '../src/db/schema.ts';
 import { hashPin } from '../src/lib/pin.ts';
 import type { Role, Viewer } from '../src/lib/roles.ts';
 import type { Slot } from '../src/lib/rules.ts';
 import { deviceName } from '../src/lib/device.ts';
 import { loadLogins, markOnline, onlineNow } from '../src/server/activity.ts';
 import { login, logout, viewerFor } from '../src/server/login.ts';
-import { byDepartment, changeOwnPin, listPeople, savePerson } from '../src/server/people.ts';
+import { addDepartment, byDepartment, changeOwnPin, deleteDepartment, deletePerson, listDepartments, listPeople, resetCeoPin, savePerson } from '../src/server/people.ts';
 import { addComment, loadComments, loadDays, mayOpen, submitReport, verifyAttendance } from '../src/server/reports.ts';
 
 const DAY = '2026-12-30';
@@ -137,12 +137,19 @@ describe('reports and attendance', () => {
       expect((await dayOf('zeba', 'zeba')).attendance?.status).toBe(status);
     }
   });
-  it('a late morning stays absent, and the morning closes at 1 PM', async () => {
-    await send('zeba', 'morning', '10:00');
+  it('a late morning stays absent; the morning report closes at 1 PM and the closing report at 10 PM', async () => {
+    await send('zeba', 'morning', '10:30');
     await send('zeba', 'afternoon', '17:00');
     await send('zeba', 'closing', '21:00');
     expect((await dayOf('zeba', 'zeba')).attendance?.status).toBe('absent');
-    expect(await send('omar', 'morning', '13:00')).toMatchObject({ ok: false, error: expect.stringContaining('closed') });
+    expect(await send('omar', 'morning', '13:00')).toMatchObject({ ok: false, error: expect.stringContaining('1:00 PM') });
+    expect(await send('omar', 'morning', '12:59')).toEqual({ ok: true });
+    expect((await dayOf('omar', 'omar')).reports[0].status).toBe('late');
+    expect(await send('manager', 'closing', '18:00')).toEqual({ ok: true });
+    expect(await send('finance', 'closing', '21:59')).toEqual({ ok: true });
+    for (const p of ['manager', 'finance']) expect((await dayOf(p, p)).reports[2].status).toBe('late');
+    expect(await send('omar', 'closing', '22:00')).toMatchObject({ ok: false, error: 'The closing report closed at 10:00 PM.' });
+    expect(await send('zeba', 'closing', '22:30', { at: null, text: 'Corrected' })).toEqual({ ok: true }); // an edit is still fine
   });
   it('an edit keeps the first time and location', async () => {
     await send('zeba', 'morning', '09:00');
@@ -217,26 +224,50 @@ describe('staff accounts', () => {
   });
   const input = { name: 'New', phone: '9111111111', role: 'staff' as Role, departmentId: null, active: true, pin: '4321' };
   it('adds people, refuses a used phone, and lets the new person sign in', async () => {
-    expect(await savePerson(db, people.admin, null, input)).toEqual({ ok: true });
+    expect(await savePerson(db, people.admin, null, { ...input, designation: 'Site Engineer' })).toEqual({ ok: true });
+    expect((await listPeople(db, people.admin)).find((p) => p.phone === input.phone)?.designation).toBe('Site Engineer');
     expect(await savePerson(db, people.admin, null, input)).toMatchObject({ error: expect.stringContaining('already') });
     expect((await login(db, input.phone, '4321', ist('09:00'))).ok).toBe(true);
   });
-  it('stops staff managing accounts, and gives Admin, CEO and COO the same rights', async () => {
+  it('stops staff managing accounts, and leaves the CEO account to a CEO', async () => {
     expect((await savePerson(db, people.zeba, null, input)).ok).toBe(false);
     expect((await savePerson(db, people.finance, null, input)).ok).toBe(false);
     const coo: Viewer = { ...people.ceo, id: people.zeba.id, role: 'coo' };
     const [ceo] = (await listPeople(db, people.admin)).filter((p) => p.id === people.ceo.id);
     const same = { name: ceo.name, phone: ceo.phone, role: ceo.role, departmentId: ceo.departmentId, active: true };
+    const refused = { ok: false, error: expect.stringContaining('Only the CEO') };
     for (const [i, v] of [people.admin, people.ceo, coo].entries()) {
-      expect(await savePerson(db, v, people.ceo.id, same)).toEqual({ ok: true });
+      const forCeo = v === people.ceo ? { ok: true } : refused;
+      expect(await savePerson(db, v, people.ceo.id, same)).toEqual(forCeo);
+      if (v !== people.ceo) {
+        for (const change of [{ pin: '9999' }, { role: 'staff' as Role }, { active: false }]) expect(await savePerson(db, v, people.ceo.id, { ...same, ...change })).toEqual(refused);
+        expect(await savePerson(db, v, people.zeba.id, { ...input, phone: '9000000004', role: 'ceo' })).toEqual(refused);
+      }
       for (const [j, role] of (['ceo', 'coo', 'admin', 'staff'] as const).entries()) {
-        expect(await savePerson(db, v, null, { ...input, phone: `92222222${i}${j}`, role })).toEqual({ ok: true });
+        expect(await savePerson(db, v, null, { ...input, phone: `92222222${i}${j}`, role })).toEqual(role === 'ceo' ? forCeo : { ok: true });
       }
     }
+    expect(await deletePerson(db, people.admin, people.ceo.id)).toEqual(refused);
     expect((await savePerson(db, people.manager, null, input)).ok).toBe(false);
     // Nobody can lock themselves out, so an Admin always remains.
     expect((await savePerson(db, people.admin, people.admin.id, { ...input, phone: '9333333333' })).ok).toBe(false);
     expect(await listPeople(db, people.finance)).toEqual([]);
+  });
+  it('lets Admin add the first CEO, and no second one', async () => {
+    await db.update(tables.staff).set({ active: false }).where(eq(tables.staff.id, people.ceo.id));
+    expect(await savePerson(db, people.admin, null, { ...input, role: 'ceo' })).toEqual({ ok: true });
+    expect((await savePerson(db, people.admin, null, { ...input, phone: '9111111112', role: 'ceo' })).ok).toBe(false);
+  });
+  it('resets a forgotten CEO PIN from the computer, only for a CEO, and ends the lock and old logins', async () => {
+    const phone = (await listPeople(db, people.admin)).find((p) => p.id === people.ceo.id)!.phone;
+    const old = await login(db, phone, '1234', ist('09:00'));
+    if (!old.ok) throw new Error(old.error);
+    for (let i = 0; i < 6; i++) await login(db, phone, '0000', ist('09:01'));
+    expect((await login(db, phone, '1234', ist('09:02'))).ok).toBe(false);
+    expect((await resetCeoPin(db, '9000000004', '7777')).ok).toBe(false);
+    expect(await resetCeoPin(db, phone, '7777')).toEqual({ ok: true, name: 'ceo' });
+    expect(await viewerFor(db, old.token, ist('09:03'))).toBeNull();
+    expect((await login(db, phone, '7777', ist('09:03'))).ok).toBe(true);
   });
   it('a PIN reset signs the person out everywhere', async () => {
     const r = await login(db, '9000000004', '1234', ist('09:00'));
@@ -244,9 +275,55 @@ describe('staff accounts', () => {
     await savePerson(db, people.ceo, people.zeba.id, { ...input, name: 'zeba', phone: '9000000004' });
     expect(await viewerFor(db, r.token, ist('09:01'))).toBeNull();
   });
+  const ids = async () => (await listPeople(db, people.admin)).map((p) => p.id);
+  it('lets only Admin and CEO delete an account, never their own', async () => {
+    const coo: Viewer = { ...people.ceo, role: 'coo' };
+    for (const v of [coo, people.finance, people.manager, people.omar]) expect((await deletePerson(db, v, people.zeba.id)).ok).toBe(false);
+    expect((await deletePerson(db, people.admin, people.admin.id)).ok).toBe(false);
+    expect(await ids()).toHaveLength(6);
+    const r = await login(db, '9000000004', '1234', ist('09:00'));
+    if (!r.ok) throw new Error(r.error);
+    await db.files.put('unsent', new Uint8Array([1]));
+    await db.insert(tables.files).values({ id: 'unsent', ownerId: people.zeba.id, name: 'a', mime: 'image/png', createdAt: ist('09:00') });
+    expect(await deletePerson(db, people.admin, people.zeba.id)).toEqual({ ok: true });
+    expect(await deletePerson(db, people.ceo, people.omar.id)).toEqual({ ok: true });
+    expect(await ids()).toHaveLength(4);
+    expect(await viewerFor(db, r.token, ist('09:01'))).toBeNull();
+    expect(await db.files.get('unsent')).toBeNull();
+  });
+  it('keeps an account that has records', async () => {
+    await send('zeba', 'morning', '09:00');
+    await db.insert(tables.files).values({ id: 'unsent', ownerId: people.zeba.id, name: 'a', mime: 'image/png', createdAt: ist('09:00') });
+    await db.insert(tables.tasks).values({ title: 'T', priority: 'low', day: DAY, assigneeIds: [people.omar.id], createdBy: people.ceo.id, createdAt: ist('09:00') });
+    for (const who of ['zeba', 'omar']) {
+      expect(await deletePerson(db, people.admin, people[who].id)).toMatchObject({ ok: false, error: expect.stringContaining('switch it off') });
+    }
+    expect(await ids()).toHaveLength(6);
+    expect(await db.select().from(tables.files)).toHaveLength(1); // nothing is half deleted
+  });
+  it('lets only the CEO delete a department, its people stay, and adding it again brings it back', async () => {
+    const id = people.omar.departmentId!;
+    const names = async () => (await listDepartments(db)).map((d) => d.name);
+    for (const v of [people.admin, { ...people.ceo, role: 'coo' as Role }, people.finance, people.manager]) expect((await deleteDepartment(db, v, id)).ok).toBe(false);
+    expect(await names()).toEqual(['Operations', 'Sales']);
+    expect(await deleteDepartment(db, people.ceo, id)).toEqual({ ok: true });
+    expect(await names()).toEqual(['Sales']);
+    expect((await listPeople(db, people.ceo)).find((p) => p.id === people.omar.id)).toMatchObject({ departmentId: null });
+    expect(await addDepartment(db, people.admin, 'operations')).toEqual({ ok: true });
+    expect((await listDepartments(db)).find((d) => d.id === id)?.name).toBe('operations');
+  });
   it('changes your own PIN only with the current one', async () => {
-    expect((await changeOwnPin(db, people.zeba, '9999', '5555')).ok).toBe(false);
-    expect((await changeOwnPin(db, people.zeba, '1234', '5555')).ok).toBe(true);
+    const now = ist('08:00');
+    const [here, other] = [await login(db, '9000000004', '1234', now), await login(db, '9000000004', '1234', now)];
+    if (!here.ok || !other.ok) throw new Error('no login');
+    expect((await changeOwnPin(db, people.zeba, '9999', '5555', now, here.token)).ok).toBe(false);
+    expect((await changeOwnPin(db, people.zeba, '1234', '5555', now, here.token)).ok).toBe(true);
+    expect([await viewerFor(db, here.token, now), await viewerFor(db, other.token, now)]).toMatchObject([{ name: 'zeba' }, null]); // other devices are logged out
     expect((await login(db, '9000000004', '5555', ist('09:00'))).ok).toBe(true);
+  });
+  it('does not let the current PIN be guessed', async () => {
+    for (let i = 0; i < 5; i++) expect((await changeOwnPin(db, people.zeba, '9999', '5555', ist('08:00'))).ok).toBe(false);
+    expect(await changeOwnPin(db, people.zeba, '1234', '5555', ist('08:01'))).toMatchObject({ ok: false, error: expect.stringContaining('Too many') });
+    expect((await changeOwnPin(db, people.zeba, '1234', '5555', ist('08:30'))).ok).toBe(true);
   });
 });

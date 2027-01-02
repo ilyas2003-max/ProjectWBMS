@@ -16,7 +16,7 @@ export function PinForm() {
         <button className="btn col-span-2" disabled={pending}>{pending ? 'Saving…' : 'Save new PIN'}</button>
       </form>
       <div className="px-3 pb-3 empty:hidden"><FormError text={state?.error} /></div>
-      {state?.ok && <p role="status" className="px-3 pb-3 text-sm text-green-800">Your PIN is changed.</p>}
+      {state?.ok && <p role="status" className="px-3 pb-3 text-sm text-green-800">Your PIN is changed. Your other devices must log in again.</p>}
     </details>
   );
 }

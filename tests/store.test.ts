@@ -26,7 +26,7 @@ const upload = async (byte: number, at = now) => {
 };
 const spend = (id: string | null, billId?: string) => saveExpense(db, me, id, { details: 'Tea', amountPaise: 100, category: 'office', type: 'food', clients: { ids: [], newName: '' }, billId }, now);
 
-test('a query takes more ids than D1 allows values', async () => {
+test('a list of ids is one value, whatever its length', async () => {
   const ids = Array.from({ length: 1000 }, () => crypto.randomUUID());
   const query = db.select().from(staff).where(oneOf(staff.id, [...ids, me.id]));
   expect(query.toSQL().params).toHaveLength(1);
@@ -53,9 +53,32 @@ test('the content of a bill goes when it is replaced or its expense is deleted',
   await spend(e.id);
   expect((await listExpenses(db, me, { from: '2026-12-30', to: '2026-12-30' }))[0].bill?.id).toBe(second);
 
-  expect(await deleteExpense(db, me, e.id, now)).toEqual({ ok: true });
+  expect(await deleteExpense(db, { ...me, role: 'staff' }, e.id, now)).toEqual({ ok: true });
   expect(await db.files.get(second)).toBeNull();
   expect(await db.select().from(files)).toEqual([]);
+});
+
+test('an expense keeps one before and one after photo beside its bill; a new one replaces only its own kind', async () => {
+  const range = { from: '2026-12-30', to: '2026-12-30' };
+  const base = { details: 'Repair', amountPaise: 100, category: 'office' as const, type: 'maintenance' as const, clients: { ids: [], newName: '' } };
+  const [billId, beforeId, afterId] = [await upload(1), await upload(2), await upload(3)];
+  expect(await saveExpense(db, me, null, { ...base, billId, beforeId }, now)).toEqual({ ok: true });
+  const [e] = await listExpenses(db, me, range);
+  expect([e.bill?.id, e.before?.id, e.after]).toEqual([billId, beforeId, null]);
+
+  await saveExpense(db, me, e.id, { ...base, afterId }, now);
+  const newer = await upload(4);
+  await saveExpense(db, me, e.id, { ...base, beforeId: newer }, now);
+  const [edited] = await listExpenses(db, me, range);
+  expect([edited.bill?.id, edited.before?.id, edited.after?.id]).toEqual([billId, newer, afterId]);
+  expect(await db.files.get(beforeId)).toBeNull();
+
+  const pdf = await saveFile(db, me, { name: 'a.pdf', mime: 'application/pdf', data: new Uint8Array([1]) }, now);
+  expect(pdf.ok && (await saveExpense(db, me, e.id, { ...base, afterId: pdf.file.id }, now)).ok).toBe(false);
+
+  await deleteExpense(db, { ...me, role: 'staff' }, e.id, now);
+  expect(await Promise.all([billId, newer, afterId].map((id) => db.files.get(id)))).toEqual([null, null, null]);
+  await db.delete(files);
 });
 
 test('files that were never sent are removed after a day', async () => {

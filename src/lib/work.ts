@@ -10,15 +10,15 @@ export const TASK_STATUS_NAME: Record<TaskStatus, string> = {
 
 export const CATEGORIES = ['client', 'factory', 'office', 'miscellaneous'] as const;
 export const CATEGORY_NAME: Record<(typeof CATEGORIES)[number], string> = {
-  client: 'Client', factory: 'Factory', office: 'Office', miscellaneous: 'Miscellaneous',
+  client: 'Client related', factory: 'Factory related', office: 'Office related', miscellaneous: 'Miscellaneous related',
 };
 export const EXPENSE_TYPES = ['transport', 'food', 'purchase', 'fuel', 'accommodation', 'maintenance', 'other'] as const;
 export const EXPENSE_TYPE_NAME: Record<(typeof EXPENSE_TYPES)[number], string> = {
-  transport: 'Transport', food: 'Food', purchase: 'Purchase', fuel: 'Fuel', accommodation: 'Accommodation',
+  transport: 'Transport', food: 'Food', purchase: 'Purchase', fuel: 'Travel', accommodation: 'Accommodation',
   maintenance: 'Maintenance', other: 'Other',
 };
 export const ADVANCE_KINDS = ['salary', 'visit'] as const;
-export const ADVANCE_KIND_NAME: Record<(typeof ADVANCE_KINDS)[number], string> = { salary: 'Salary advance', visit: 'Visit payment' };
+export const ADVANCE_KIND_NAME: Record<(typeof ADVANCE_KINDS)[number], string> = { salary: 'Salary advance', visit: 'Other advances' };
 export const ADVANCE_STATUS_NAME = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected' } as const;
 
 /** "1,250.50" -> 125050 paise; null when it is not an amount from 0.01 to 1,00,00,000. */

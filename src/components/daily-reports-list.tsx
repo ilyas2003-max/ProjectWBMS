@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { addDays, formatDay, localTime } from '@/lib/time.ts';
 import { formatMoney } from '@/lib/work.ts';
 import type { ReportData } from '@/server/summary.ts';
-import { isFor } from '@/server/tasks.ts';
+import { tasksOf } from '@/server/tasks.ts';
 import { Department } from './department.tsx';
 import { SlotGrid } from './slot-grid.tsx';
 
@@ -33,7 +33,7 @@ export function DailyReportsList({ data, dayLink }: { data: ReportData; dayLink:
             </div>
             <ul className="card divide-y divide-gray-200 overflow-hidden">
               {rows.map((r) => {
-                const tasks = data.tasks.filter((t) => t.day === day && isFor(r.staff, t));
+                const tasks = tasksOf(r.staff, data.tasks.filter((t) => t.day === day));
                 const spent = data.expenses.filter((e) => e.staffId === r.staff.id && e.day === day).reduce((n, e) => n + e.amountPaise, 0);
                 const away = r.reports.some((x) => x.flag);
                 return (
@@ -42,12 +42,12 @@ export function DailyReportsList({ data, dayLink }: { data: ReportData; dayLink:
                       className="grid gap-2.5 px-3 py-3 hover:bg-gray-50 sm:grid-cols-[1fr_1.5fr_7rem_1rem] sm:items-center sm:gap-4">
                       <span className="min-w-0">
                         <span className="block text-sm font-semibold break-words">{r.staff.name}</span>
-                        <span className="block text-xs text-gray-600"><Department person={r.staff} name={r.staff.department} heads={data.heads} /></span>
+                        <span className="block text-xs text-gray-600"><Department person={r.staff} name={r.staff.department} heads={data.heads} />{r.reports.some((x) => x.note) && <b className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950">Note</b>}</span>
                       </span>
                       <SlotGrid reports={r.reports} />
                       <span className="flex gap-4 text-xs text-gray-600 sm:block sm:space-y-0.5 sm:text-right">
                         <span className="block">Tasks <b className="font-semibold text-black tabular-nums">{tasks.filter((t) => t.status === 'completed').length}/{tasks.length}</b></span>
-                        <span className="block">Spent <b className="font-semibold text-black tabular-nums">{spent ? formatMoney(spent) : '—'}</b></span>
+                        {data.showMoney && <span className="block">Spent <b className="font-semibold text-black tabular-nums">{spent ? formatMoney(spent) : '—'}</b></span>}
                       </span>
                       <ChevronRight className="hidden size-4 text-gray-400 sm:block" aria-hidden />
                     </Link>

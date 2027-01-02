@@ -9,7 +9,7 @@ import { ReportTabs } from '@/components/report-tabs.tsx';
 import { PageTitle } from '@/components/page-title.tsx';
 import { SlotGrid } from '@/components/slot-grid.tsx';
 import { getDb } from '@/db/index.ts';
-import { seesEveryone, seesTeam } from '@/lib/roles.ts';
+import { seesEveryone, seesMoney, seesTeam } from '@/lib/roles.ts';
 import { addDays, formatDay, isDay, localTime } from '@/lib/time.ts';
 import { departmentHeads, listDepartments } from '@/server/people.ts';
 import { loadDays } from '@/server/reports.ts';
@@ -33,7 +33,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   return (
     <>
       <PageTitle title="DWMS Reports"><p className="text-sm text-gray-600">{formatDay(day)}</p></PageTitle>
-      <ReportTabs on="day" />
+      <ReportTabs on="day" money={seesMoney(viewer.role)} />
       <div className="mb-4 flex flex-wrap items-end gap-1.5 sm:gap-2">
         <Link href={link(addDays(day, -1))} aria-label="Previous day" title="Previous day" className="btn-light px-2.5 sm:px-3"><ChevronLeft className="size-4" aria-hidden /></Link>
         <AutoForm action="/team" className="flex min-w-0 flex-1 items-end gap-1.5 sm:flex-none sm:gap-2">

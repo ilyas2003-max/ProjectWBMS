@@ -21,7 +21,7 @@ export default async function ReportPage() {
   if (!sendsReports(viewer.role)) redirect(homeFor(viewer.role));
   const db = await getDb();
   const now = new Date();
-  const { day, minutes } = localTime(now);
+  const { day } = localTime(now);
   const times = await getSettings(db);
   const [[row], clients, tasks, expenses] = await Promise.all([
     loadDays(db, viewer, { from: day, to: day, staffId: viewer.id }, now), listClients(db),
@@ -36,19 +36,18 @@ export default async function ReportPage() {
       <div className="card divide-y divide-gray-200">
       {row.reports.map((r) => (
         <SlotForm
-          key={`${day} ${r.slot}`} slot={r.slot} savedText={r.text} clients={clients} savedClients={r.clientIds} photos={r.photos} place={r.place} spot={r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : null} status={r.status}
+          key={`${day} ${r.slot}`} slot={r.slot} savedText={r.text} savedNote={r.note} clients={clients} savedClients={r.clientIds} photos={r.photos} place={r.place} spot={r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng, accuracyM: r.accuracyM } : null} status={r.status}
           sentAt={r.submittedAt && formatTime(r.submittedAt)} limit={formatMinutes(onTimeLimit(r.slot, times))}
-          lateUntil={r.slot === 'morning' && minutes >= times.attendanceCutoff ? formatMinutes(times.morningDeadline) : null}
-          closedAt={!r.submittedAt && isClosed(r.slot, times, now) ? formatMinutes(times.morningDeadline) : null}
+          closed={!r.submittedAt && isClosed(r.slot, times, now)}
         />
       ))}
       </div>
-      <section className="mt-5 grid grid-cols-[1fr_auto] items-center gap-4 rounded-xl bg-gray-100 p-4 sm:grid-cols-[auto_auto_1fr]">
-        <div className="min-w-28"><h2 className="section-title leading-tight">Your Report</h2><p className="mt-0.5 text-xs text-gray-600">{formatDay(day)}</p></div>
+      <section className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-xl bg-gray-100 p-4 sm:grid-cols-[auto_auto_1fr]">
+        <div className="sm:min-w-28"><h2 className="section-title leading-tight">Your Report</h2><p className="mt-0.5 text-xs text-gray-600">{formatDay(day)}</p></div>
         <Link href={`/overview?from=${day}&to=${day}`} className="btn">See Your Report</Link>
         <dl className="col-span-2 grid grid-cols-3 divide-x divide-gray-300 sm:col-span-1">
           {totals.map(([label, v]) => (
-            <div key={label} className="flex flex-col-reverse justify-end px-2 text-center"><dt className="mt-1 text-[11px] leading-tight text-gray-600">{label}</dt><dd className="text-lg leading-none font-extrabold tabular-nums sm:text-xl">{v}</dd></div>
+            <div key={label} className="flex flex-col-reverse min-w-0 justify-end px-1 text-center sm:px-2"><dt className="mt-1 text-[11px] leading-tight text-gray-600">{label}</dt><dd className="text-[13px] leading-none font-extrabold tabular-nums min-[360px]:text-base sm:text-xl">{v}</dd></div>
           ))}
         </dl>
       </section>

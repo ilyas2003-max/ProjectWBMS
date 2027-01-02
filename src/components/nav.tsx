@@ -1,15 +1,16 @@
 'use client';
 
-import { ClipboardList, LayoutGrid, SquareCheckBig, UserCog, Wallet } from 'lucide-react';
+import { ClipboardList, Landmark, LayoutGrid, SquareCheckBig, UserCog, Wallet } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-export function Nav({ team, staff, report }: { team: boolean; staff: boolean; report: boolean }) {
+export function Nav({ team, staff, report, accounts }: { accounts: boolean; team: boolean; staff: boolean; report: boolean }) {
   const path = usePathname();
   const items = [
     { href: '/tasks', name: 'Tasks', Icon: SquareCheckBig, show: true },
     { href: '/report', name: 'Daily Report', Icon: ClipboardList, show: report },
     { href: '/expense', name: 'Expense', Icon: Wallet, show: true },
+    { href: '/accounts', name: 'Accounts', Icon: Landmark, show: accounts },
     // The dashboard of everyone they look after, or for staff their own page.
     { href: team ? '/reports' : '/overview', name: 'Overview', Icon: LayoutGrid, show: true },
     { href: '/staff', name: 'Staff', Icon: UserCog, show: staff },

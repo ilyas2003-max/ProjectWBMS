@@ -19,27 +19,27 @@ export function Card({ name, value, note, color = '' }: { name: string; value: s
 
 const Name = ({ children }: { children: string }) => <span className="mb-0.5 block text-[11px] text-gray-500 sm:hidden">{children}</span>;
 
-export function OverviewReport({ data, heads, showAdvance, showIdle, idleLink, excelLink, pdfLink, staffLink }: {
-  data: Data; heads: Heads; showAdvance: boolean; showIdle: boolean; idleLink: string; excelLink: string; pdfLink: string; staffLink: (id: string) => string;
+export function OverviewReport({ data, heads, showMoney, showIdle, idleLink, excelLink, pdfLink, staffLink }: {
+  data: Data; heads: Heads; showMoney: boolean; showIdle: boolean; idleLink: string; excelLink: string; pdfLink: string; staffLink: (id: string) => string;
 }) {
   const { totals: t } = data;
   const busy = data.rows.filter((r) => !r.idle);
   const idle = data.rows.length - busy.length;
   const rows = showIdle ? data.rows : busy;
-  const grid = showAdvance ? 'sm:grid-cols-[1.7fr_1.6fr_0.5fr_0.85fr_0.85fr_1rem]' : 'sm:grid-cols-[1.7fr_1.6fr_0.5fr_0.85fr_1rem]';
+  const grid = showMoney ? 'sm:grid-cols-[1.7fr_1.6fr_0.5fr_0.85fr_0.85fr_1rem]' : 'sm:grid-cols-[1.7fr_1.6fr_0.5fr_1rem]';
   return (
     <>
-      <dl className={`mb-6 grid grid-cols-2 gap-3 ${showAdvance ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
+      <dl className={`mb-6 grid grid-cols-2 gap-3 ${showMoney ? 'sm:grid-cols-5' : 'sm:grid-cols-3'}`}>
         <Card name="Active staff" value={busy.length} note={`${idle} inactive in these dates`} />
         <Card name="Reports" value={t.onTime + t.late} note={`${t.onTime} on time · ${t.late} late · ${t.missed} missed`} color="text-blue-700" />
         <Card name="Tasks" value={`${t.done} / ${t.tasks}`} note="completed / assigned" color="text-green-700" />
-        <Card name="Expense" value={formatMoney(t.spent)} note={t.noBill === 1 ? '1 bill missing' : `${t.noBill} bills missing`} />
-        {showAdvance && <Card name="Advance (income)" value={formatMoney(t.advance)} note="approved advances" color="text-green-700" />}
+        {showMoney && <Card name="Expense" value={formatMoney(t.spent)} note={t.noBill === 1 ? '1 bill missing' : `${t.noBill} bills missing`} />}
+        {showMoney && <Card name="Advance (income)" value={formatMoney(t.advance)} note="approved advances" color="text-green-700" />}
       </dl>
-      <div className="mb-2 flex items-center justify-between gap-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 className="section-title">Staff wise <span className="font-normal text-gray-500">({rows.length})</span></h2>
         <p className="flex items-center gap-2">
-          {idle > 0 && <Link scroll={false} href={idleLink} className="py-1 text-xs text-gray-600 underline">{showIdle ? 'Hide' : 'Show'} {idle} inactive</Link>}
+          {idle > 0 && <Link scroll={false} href={idleLink} className="tap py-1 text-xs text-gray-600 underline">{showIdle ? 'Hide' : 'Show'} {idle} inactive</Link>}
           <a className="chip font-semibold text-black" href={excelLink}><Download className="size-3.5" aria-hidden />Excel</a>
           <a className="chip font-semibold text-black" href={pdfLink} target="_blank">PDF</a>
         </p>
@@ -47,7 +47,7 @@ export function OverviewReport({ data, heads, showAdvance, showIdle, idleLink, e
       {!rows.length ? <p className="card px-3 py-8 text-center text-sm text-gray-600">Nothing to show for this filter.</p> : (
         <div className="card overflow-hidden text-xs">
           <div aria-hidden className={`hidden gap-3 border-b border-gray-200 bg-gray-50 px-3 py-2 text-gray-600 sm:grid ${grid}`}>
-            <span>Staff</span><span>Reports</span><span>Tasks</span><span className="text-right">Expense</span>{showAdvance && <span className="text-right">Advance</span>}<span />
+            <span>Staff</span><span>Reports</span><span>Tasks</span>{showMoney && <><span className="text-right">Expense</span><span className="text-right">Advance</span></>}<span />
           </div>
           <ul className="divide-y divide-gray-200">
             {rows.map((r) => (
@@ -60,8 +60,8 @@ export function OverviewReport({ data, heads, showAdvance, showIdle, idleLink, e
                   </span>
                   <span className="col-span-3 sm:col-span-1"><Name>Reports</Name><b className="font-semibold text-blue-700">{r.onTime}</b> on time · <b className="font-semibold text-red-600">{r.late}</b> late · {r.missed} missed</span>
                   <span className="tabular-nums"><Name>Tasks</Name><b className="text-green-700">{r.done}</b> <span className="text-gray-500">/ {r.tasks}</span></span>
-                  <span className="font-medium tabular-nums sm:text-right"><Name>Expense</Name>{r.spent ? formatMoney(r.spent) : <span className="text-gray-400">—</span>}</span>
-                  {showAdvance && <span className="font-medium text-green-700 tabular-nums sm:text-right"><Name>Advance</Name>{r.advance ? formatMoney(r.advance) : <span className="text-gray-400">—</span>}</span>}
+                  {showMoney && <span className="font-medium tabular-nums sm:text-right"><Name>Expense</Name>{r.spent ? formatMoney(r.spent) : <span className="text-gray-400">—</span>}</span>}
+                  {showMoney && <span className="font-medium text-green-700 tabular-nums sm:text-right"><Name>Advance</Name>{r.advance ? formatMoney(r.advance) : <span className="text-gray-400">—</span>}</span>}
                   <ChevronRight className="hidden size-4 text-gray-400 sm:block" aria-hidden />
                 </Link>
               </li>

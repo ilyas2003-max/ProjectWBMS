@@ -1,7 +1,7 @@
 import { asc, eq, sql } from 'drizzle-orm';
 import { oneOf, type Db } from '../db/client.ts';
 import { clients } from '../db/schema.ts';
-import { normalPhone } from '../lib/pin.ts';
+import { worldPhone } from '../lib/countries.ts';
 import type { Fail } from './reports.ts';
 
 export type Client = { id: string; name: string };
@@ -17,8 +17,8 @@ export async function resolveClients(db: Db, c: ClientChoice): Promise<string[] 
   const ids = c.ids.length ? (await db.select({ id: clients.id }).from(clients).where(oneOf(clients.id, c.ids))).map((x) => x.id) : [];
   const name = c.newName.trim().replace(/\s+/g, ' ');
   if (name) {
-    const phone = normalPhone(c.newPhone ?? '');
-    if (!phone) return { ok: false, error: `Enter ${name}'s 10-digit phone number.` };
+    const phone = worldPhone(c.newPhone ?? '');
+    if (!phone) return { ok: false, error: `Enter a correct phone number for ${name}, and check the country code. Indian numbers have 10 digits.` };
     const [byPhone] = await db.select({ name: clients.name }).from(clients).where(eq(clients.phone, phone));
     if (byPhone) return { ok: false, error: `This phone number is already saved for ${byPhone.name}. Choose ${byPhone.name} from the list.` };
     const [byName] = await db.select({ name: clients.name }).from(clients).where(eq(sql`lower(${clients.name})`, sql`lower(${name})`));

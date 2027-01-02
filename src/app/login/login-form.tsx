@@ -26,7 +26,7 @@ export function LoginForm({ demo = [] }: { demo?: DemoLogin[] }) {
         <p className="mb-2 text-[11px] text-amber-900">Shown on this computer only, never online. Tap one to fill it in.</p>
         <ul className="divide-y divide-amber-200 text-sm">{demo.map((d) => (
           <li key={d.phone}><button type="button" onClick={() => { setPhone(d.phone); setPin(d.pin); }}
-            className="flex w-full items-center justify-between gap-2 py-1.5 text-left hover:underline">
+            className="flex w-full items-center justify-between gap-x-2 py-1.5 text-left hover:underline max-sm:min-h-11 max-sm:flex-wrap">
             <span className="min-w-0"><b className="font-semibold">{ROLE_NAME[d.role]}</b> <span className="text-gray-600">· {d.name}</span></span>
             <span className="shrink-0 font-mono text-xs">{d.phone} · PIN {d.pin}</span>
           </button></li>
